@@ -1,0 +1,45 @@
+# Publishing a version: push a tag like v1.1  (git tag v1.1 && git push origin v1.1)
+# This builds screen-censor-v1.1.zip (the repository as it is at that tag, in a screen-censor folder) and
+# publishes it as a GitHub release with notes made from the commits since the last version.
+# Run it by hand ("Run workflow") to only build the ZIP for a look, without publishing anything.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build the ZIP
+        run: |
+          name="${GITHUB_REF_NAME}"
+          case "$name" in v*) ;; *) name="test-build" ;; esac
+          git archive --format=zip --prefix=screen-censor/ -o "screen-censor-${name}.zip" HEAD
+          echo "ZIP=screen-censor-${name}.zip" >> "$GITHUB_ENV"
+          unzip -l "screen-censor-${name}.zip" | tail -1
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$ZIP" --title "screen-censor ${GITHUB_REF_NAME#v}" \
+            --generate-notes --notes "**Install:** download \`$ZIP\` below, right-click it > **Extract All...**, then double-click **install.bat**. Needs Windows 10 or 11."
+
+      - name: Keep the test build (not published)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-build
+          path: ${{ env.ZIP }}
+          retention-days: 3

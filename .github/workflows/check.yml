@@ -1,0 +1,48 @@
+# On every push and pull request: install the packages on a clean Windows machine, load every module and
+# the example settings, and check the installer and model list - so a broken commit is caught before
+# anyone downloads it. (No models or graphics card here: detection itself is tested locally.)
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install packages (as install.ps1 does)
+        run: python -m pip install --disable-pip-version-check --no-deps -r requirements.txt
+
+      - name: Every module imports
+        run: |
+          python -c "import importlib, pkgutil, censor; mods = [m.name for m in pkgutil.iter_modules(censor.__path__)]; [importlib.import_module('censor.' + m) for m in mods]; print(len(mods), 'modules import')"
+
+      - name: Example settings load
+        run: |
+          python -c "from pathlib import Path; from censor import config; c = config.load(Path('config.example.toml')); print('settings ok:', c['nsfw']['strictness'], c['overlay']['style'])"
+
+      - name: Tools and installer parse
+        shell: pwsh
+        run: |
+          python -m py_compile tools/get_models.py tools/make_fp16.py admin/keeper.py
+          foreach ($f in 'install.ps1', 'admin/install.ps1', 'admin/install_keeper.ps1', 'admin/uninstall_keeper.ps1') {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errors)
+            if ($errors) { $errors | ForEach-Object { Write-Error "$f : $_" }; exit 1 }
+          }
+          Write-Host 'scripts ok'

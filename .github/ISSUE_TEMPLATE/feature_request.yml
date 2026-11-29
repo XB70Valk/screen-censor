@@ -1,0 +1,17 @@
+name: Feature request
+description: An idea to make screen-censor better
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: "**Please never attach NSFW images** - describe things in words."
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like it to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why - what problem does it solve for you?

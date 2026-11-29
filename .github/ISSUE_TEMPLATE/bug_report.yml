@@ -1,0 +1,41 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Please never attach NSFW screenshots or images** - describe what you saw in words instead.
+        Also don't paste your `config.toml` in full: its `[api] token` is a password.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      placeholder: "1. ...\n2. ..."
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card
+      placeholder: NVIDIA RTX 3060 (the tray log says which one it uses)
+  - type: input
+    id: version
+    attributes:
+      label: screen-censor version
+      placeholder: v1.0
+  - type: textarea
+    id: log
+    attributes:
+      label: The end of logs\censor.log (tray > Open log)
+      description: Remove anything personal before pasting (window titles can be).
+      render: text
