@@ -1,0 +1,251 @@
+# screen-censor settings. Copy this file to config.toml, edit, save, then restart the app.
+# (Without a config.toml the built-in defaults apply.)
+
+[capture]
+# 0 = your primary monitor, "all" = every monitor, or a number from the
+# monitor list the app prints at startup.
+monitor = "all"
+# Most times per second a CHANGING monitor is re-checked. Unchanged monitors
+# skip detection, so this mostly costs GPU while video or games are moving.
+max_fps = 30
+# A monitor that has been changing non-stop for busy_after_s (a video, an animated
+# wallpaper) is scanned at busy_fps instead, to save GPU. New content on a still
+# monitor is always scanned straight away at full speed.
+busy_fps = 15
+busy_after_s = 1.0
+# Between scans, censored areas follow the moving picture (video, scrolling) this many times
+# a second, so they don't lag behind. 60 = every frame on a 60 Hz monitor. Costs CPU only
+# while something censored is moving (about a third of a core per monitor at 60), no GPU.
+follow_fps = 60
+# "auto" = fast DXGI desktop duplication where possible, Windows Graphics Capture on HDR
+# monitors, and mss if both fail; or "mss" to always use the old (slow) way.
+method = "auto"
+# Wallpaper Engine's animation doesn't count as the screen changing, so monitors showing it aren't
+# scanned over and over for nothing (windows, the taskbar and anything opening over the wallpaper
+# still are; the wallpaper is still scanned whenever something else on that monitor changes).
+ignore_wallpaper = true
+# Screenshots and recordings show the censor too (Print Screen / Win+Shift+S, and while a recorder
+# like OBS runs). Also in the tray. recorder_apps = ["obs64.exe", ...] replaces the recorder list.
+censor_captures = true
+
+[nsfw]
+enabled = true
+
+# How readily and how much to censor (also in the tray menu > Strictness, which
+# switches instantly and saves here). Scores needed: whole screen / tiles / small tiles.
+#   "minimal"     - only exposed genitals; 0.50 / 0.60 / 0.70; tight boxes
+#   "low"         - exposed nudity; 0.45 / 0.55 / 0.65; tight boxes
+#   "normal"      - exposed nudity; 0.40 / 0.50 / 0.60
+#   "strict"      - exposed nudity; 0.25 / 0.40 / 0.50; boxes padded 25% and merged
+#   "very_strict" - strict + underwear / lingerie / swimwear over intimate areas
+#   "max"         - very_strict + bare belly, bare male chest; 0.20 / 0.30 / 0.40; 40% padding
+# The higher levels censor clothed people too; that's what they're for.
+# To see what triggered a box, start with:  .venv\Scripts\python -m censor --why
+strictness = "strict"
+
+# Also censor clothed butts - jeans, leggings, shorts, short skirts, cycling shorts - at any
+# strictness level (also in the tray menu, and the API's "clothed_butts").
+clothed_butts = true
+
+# Never censor the belly (also in the tray menu, and the API's "show_belly"): bare-belly detections
+# aren't censored even at "max" or while escalated, and the belly the detector finds is cut out of
+# the censor shapes around it (curves of the chest / crotch censors reaching into it), while
+# everything that was detected stays fully covered.
+show_belly = true
+# Scores a clothed butt needs (whole screen / tiles / small tiles), if lower than the level's.
+# On 300 test-photo placements these caught 48% of clothed butts in a single frame (more in
+# video, where they're seen over many frames) with 4% false alarms, nearly all on tight lycra.
+# Lower = catches more, and more mistakes; [0.25, 0.35, 0.35] caught 54% with 9% false alarms.
+# clothed_butt_scores = [0.25, 0.40, 0.45]
+
+# How hard to look. With HotScreen (the default detector):
+#   "fast"     - whole screen at 640 px every frame (~11 ms); no small-image pass.
+#   "balanced" - + a pass over 8 tiles for small images every 0.6 s.
+#   "thorough" - + a pass over 18 tiles every 0.4 s. Caught a test photo down to 90 px tall.
+# With NudeNet: "fast" = 8 tiles; "balanced" = whole screen + 8 tiles, plus 28 small tiles
+# every 0.6 s (down to 90 px); "thorough" = 45 small tiles every 0.4 s (down to ~70 px).
+scan = "balanced"
+
+# Optional: uncomment to override what the presets above choose.
+# min_score = 0.25        # whole-screen scan; 0..1, lower = censors more (and more mistakes)
+# tile_min_score = 0.40   # tile scan
+# fine_min_score = 0.50   # small-content tile scan
+# labels = ["FEMALE_BREAST_EXPOSED", "FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED",
+#           "BUTTOCKS_EXPOSED", "ANUS_EXPOSED"]   # full list in README
+# tile_rows = [0, 2]      # scales every frame: 0 = whole screen, N = N rows of tiles
+# fine_rows = 5           # tiny-content pass (0 = off)
+# fine_interval_ms = 400
+
+# Detector (also in the tray > Detector):
+#   "hotscreen"      - HotScreen real+anime YOLO11 small: best on every test (clothed butts,
+#                      your test files, small thumbnails), cheaper per frame than NudeNet
+#   "hotscreen-nano" - lighter, about as good but more false alarms
+#   "nudenet"        - NudeNet 320n, the original
+#   "nudenet-640"    - NudeNet 640m (models/640m.onnx)
+# or the path to another YOLO-style .onnx (then `resolution` = its input size, if not fixed).
+model = "hotscreen"
+# NudeNet only: run the whole-screen pass shaped like the screen (416x256) instead of a padded
+# square - 1.7x the detail for the same GPU work.
+wide_scan = true
+# true = run on a graphics card via DirectML. If detection ever fails there,
+# that monitor switches itself to the CPU and keeps working.
+use_gpu = true
+# "auto" = the card with the most video memory, or a number from:
+#   .venv\Scripts\python -m censor.gpu
+gpu_device = "auto"
+# CPU threads for the detector (used when use_gpu = false or on fallback).
+threads = 4
+
+# Test mode also censors these harmless labels, so swimsuit/beach photos
+# trigger the blur. Toggle it from the tray icon too.
+test_mode = false
+test_labels = [
+  "FEMALE_BREAST_COVERED",
+  "FEMALE_GENITALIA_COVERED",
+  "BUTTOCKS_COVERED",
+  "BELLY_EXPOSED",
+]
+
+[ocr]
+enabled = false
+# OCR is slow, so it runs on its own timer.
+interval_ms = 1000
+threads = 4
+# A line of on-screen text containing any of these (any case) is censored.
+words = ["blocked phrase"]
+
+[allowlist]
+# Apps that are never censored, by process name (with or without .exe, any case).
+# Only the part of the screen where the app's window is actually visible is skipped:
+# other windows, other monitors and anything dragged on top are still censored.
+# If an allowed app fills a whole monitor, detection pauses there (saves GPU for games).
+# To find names, open the app and run:   .venv\Scripts\python -m censor.windows
+apps = ["BeamNG.drive.x64.exe"]
+# Websites never censored, by the site name browsers show in the window title
+# (e.g. "Some video - YouTube - Brave"). Only while that site is the tab on screen;
+# other tabs and windows are still censored. Works in Brave, Chrome, Edge, Firefox.
+sites = ["YouTube"]
+
+[overlay]
+# How censored areas look (also in the tray menu, switches instantly):
+#   "pixelate", "blur", "frosted" (milky glass), "black" (black bar), "white",
+#   "solid" (a colour), "label" ("CENSORED" on a colour), "static" (TV noise),
+#   "stripes" (hazard stripes), "checker" (checkerboard)
+# Tease styles - the picture partly shows through:
+#   "veil" (see-through haze), "blinds" (peek through gaps between bars),
+#   "mesh" (a net of little windows), "pulse" (fades between hidden and almost visible),
+#   "spotlight" (the whole monitor blurred but one window that keeps moving around what's
+#   censored, just missing it, and now and then rests on a face)
+# Hide faces too while something NSFW is censored on that monitor (also tray > Hide faces):
+#   "off", "same" (same style as the rest), "blur", "pixelate", "black",
+#   "eye_bar" (black bar through the eyes, tilted with the head), "emoji" (a smiley over the face)
+face_censor = "eye_bar"
+# Spotlight: how far its window slips (orbit) or leans from the body part (track) into what's
+# censored now and then, as a share of its radius (0 = never, 0.5 at most).
+spotlight_slip = 0.15
+# Spotlight: how its window moves (also tray > Spotlight moves):
+#   "track" - only ever on an uncensored body part (face, feet...), moving with the picture;
+#             every 2-4 s jumps to another one. None on screen = the whole monitor stays blurred
+#   "orbit" - keeps circling around what's censored
+spotlight_motion = "track"
+style = "pixelate"
+# "rounded" = a smooth curve around each area that always covers all of it (neighbouring
+# areas melt into one body-shaped outline); "box" = plain rectangles; "body" = like rounded, but
+# only the person inside it is covered (plus an oval inside each detection), so background like
+# sea or sky stays visible - at box sizes normal / smaller. Also in the tray.
+shape = "body"
+# What the "body" shape follows (also tray > Body shape follows):
+#   "person" - U2-Net person outline, clothes included (default)
+#   "object" - MobileSAM outline of exactly what's inside each detection (tightest, slower)
+#   "skin"   - skin colour, no model
+body_model = "person"
+# How often (ms) the outline model looks again while the picture under a censored area changes.
+body_refresh_ms = 300
+# How far the censor reaches past what the detector found (also in the tray > Box size):
+#   "normal"  - the strictness level's padding (big, merged blocks at strict and up)
+#   "smaller" - half that padding
+#   "snug"    - exactly what was detected, no padding, boxes not merged
+#   "tight"   - a bit inside what was detected
+#   "barely"  - just about hides it: edges / corners of what was found can show
+box_size = "barely"
+# How heavy pixelate / blur / frosted / patterns are: "lightest", "light", "medium", "heavy",
+# "max" (lightest = finest blocks, light keeps rough shapes; max leaves nothing recognisable).
+# For the tease styles it's how much shows through: lightest = nearly all, max = barely.
+# For the spotlight it's how blurred the rest of the screen is.
+intensity = "medium"
+# For solid / label / stripes / checker: black, white, grey, pink, red, blue, purple,
+# yellow, or any "#RRGGBB"
+color = "pink"
+strength = 16        # smallest pixel block in px, even on tiny boxes
+# Pulse style (also controllable through the API):
+pulse_period_s = 3.0   # seconds for one fade from hidden to see-through and back
+# pulse_peak = 0.45    # most visible point, 0..1 (default: the intensity's share)
+# pulse_floor = 0.0    # least visible point, 0..1 (0 = fully pixelated)
+# pulse_level = 0.3    # hold at this visibility instead of fading
+# Optional overrides of the strictness preset:
+# padding = 12       # extra pixels around each box
+# pad_ratio = 0.25   # plus this share of the box's size, on each side
+# merge = true       # join boxes that touch into one solid block
+# hold_ms = 800      # keep a box this long after the last hit
+
+[api]
+# Control API: another program can take control, change every setting and lock the tray
+# menu until it releases control (your settings then come back). See README > Control API.
+enabled = true
+# "127.0.0.1" = only programs on this PC can connect. Anything else (e.g. "0.0.0.0")
+# lets other computers on your network connect too - only do that on purpose.
+host = "127.0.0.1"
+port = 8765
+# Secret every request must send (header  Authorization: Bearer <token>). Generated
+# automatically. Give it only to the controlling program; change it to revoke access.
+token = ""
+
+[audio]
+# Mute an app while something in its window is censored; unmuted 1 s after. Browsers are muted
+# as a whole (all tabs). Also in the tray ("Mute sound of censored apps") and the API.
+mute_censored = false
+
+[escalate]
+# While a porn website (browser title) or an NSFW video (media player title or the video file it
+# has open) is open, raise strictness to `level`, and log what happened in logs\escalation.log.
+# Uses the site / keyword / browser / player lists from [gpu_guard]. Also in the tray and the API.
+enabled = false
+level = "max"          # any strictness level
+hold_minutes = 10      # stay raised this long after the last one closed (0 = go back at once)
+check_seconds = 2
+check_files = true     # also look at the video files media players have open
+# NSFW words on screen (its own switch, also in the tray: "Max strictness while NSFW words are on
+# screen"): every text_seconds, the text on the monitors that changed is read (OCR, on the graphics
+# card) and checked against the same site / keyword lists and porn domains. Needs at least
+# text_min_matches matching lines. Text in editors and terminals (where this program's own lists
+# are) never counts; text_ignore_apps = ["code.exe", ...] replaces that list.
+check_text = true
+text_seconds = 5
+text_min_matches = 2
+
+[watchdog]
+# Start screen-censor again (within ~4 s) if it's ended without Quit - Task Manager, a crash.
+# Quit, Restart and Windows shutting down are respected. Also in the tray ("Bring back if closed").
+enabled = true
+
+[gpu_guard]
+# Gaming mode: when the graphics card is busy (e.g. a game), stop censoring to give the GPU
+# back, and instead block porn websites and media players until it calms down.
+# Also in the tray menu ("GPU guard") and the API (gaming_mode = "auto" / "on" / "off").
+enabled = true
+# Also block ~77,000 porn domains for the whole PC (hosts file) while gaming mode is on.
+# Needs the admin helper: admin\install.ps1 (see README). Without it this does nothing.
+network_block = true
+# GPU load = everything except screen-censor itself (its own detection doesn't count), as in
+# Task Manager's GPU column.
+on_percent = 90     # turn on when GPU load is at least this ...
+on_seconds = 5      # ... for this long
+off_percent = 70    # turn off when GPU load is below this ...
+off_seconds = 30    # ... for this long (lower than on_percent, so it doesn't flicker)
+# Browser windows whose title contains one of these (as a separate word) get covered by a
+# "Blocked" panel. Uncomment to replace the built-in lists (~50 sites; see censor/config.py).
+# sites = ["pornhub", "xvideos", "xhamster"]
+# keywords = ["porn", "xxx", "hentai", "nsfw"]
+# Media players closed as soon as they start while gaming mode is on (built-in list: VLC,
+# Media Player, Films & TV, MPC, PotPlayer, mpv, KMPlayer, GOM, SMPlayer, Windows Media Player...).
+# players = ["vlc.exe", "Microsoft.Media.Player.exe"]

@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+output/
+logs/
+models/
+blocklists/stevenblack-porn-only.hosts
+
+# personal: settings (with the API token), logs and records, test pictures, local output
+config.toml
+log/
+*.log
+test_images/
+api_state.json
+# models are downloaded by tools/get_models.py (too big for git, own licences)
+*.onnx
+*.part
