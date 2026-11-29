@@ -48,8 +48,9 @@ copy or modification of any other product.
 Needs Windows 10 or 11. A graphics card that supports DirectX 12 makes it fast (otherwise it uses the
 processor).
 
-1. **Download it.** On GitHub: the green **Code** button > **Download ZIP**, then right-click the ZIP >
-   **Extract All...** into a folder that will stay put, e.g. `Documents\screen-censor`.
+1. **Download it.** Get `screen-censor-vX.Y.zip` from the
+   [latest release](https://github.com/XB70Valk/screen-censor/releases/latest), then right-click the
+   ZIP > **Extract All...** into a folder that will stay put, e.g. `Documents\screen-censor`.
    (Or `git clone` it.)
 2. **Double-click `install.bat`** in that folder. If Windows warns about it ("Windows protected your
    PC"), click **More info** > **Run anyway**. It does everything, asking only a few yes/no questions:
