@@ -43,30 +43,50 @@ copy or modification of any other product.
 | Network block | `censor/netblock.py`, `admin\*.ps1` | whole-PC hosts-file block while gaming, through the admin helper |
 | Settings | `config.toml` | edit it, then restart (most settings also switch instantly from the tray) |
 
-## Setup
+## Install
 
-Windows 10/11, Python 3.11, a DirectX 12 graphics card for the fast path (it falls back to the CPU).
+Needs Windows 10 or 11. A graphics card that supports DirectX 12 makes it fast (otherwise it uses the
+processor).
+
+1. **Download it.** On GitHub: the green **Code** button > **Download ZIP**, then right-click the ZIP >
+   **Extract All...** into a folder that will stay put, e.g. `Documents\screen-censor`.
+   (Or `git clone` it.)
+2. **Double-click `install.bat`** in that folder. If Windows warns about it ("Windows protected your
+   PC"), click **More info** > **Run anyway**. It does everything, asking only a few yes/no questions:
+   - installs Python 3.11 if you don't have it (offers to, with winget),
+   - sets up its own Python environment and packages (in the folder's `.venv`, nothing system-wide),
+   - downloads the detection models (~260 MB) and makes faster copies for the graphics card,
+   - creates your settings file (`config.toml`), a desktop shortcut, and starting with Windows,
+   - optionally, with admin permission: the keeper and the network block (see below; both "no" by
+     default),
+   - and starts screen-censor: a red dot appears in the system tray (bottom right).
+
+   The first install takes about 5-10 minutes, mostly downloading.
+3. **Use it from the tray icon**: right-click the red dot for every setting. Your settings file opens
+   from there too (Open settings).
+
+Running `install.bat` again is safe: it skips what's already done, so it also repairs an install or
+finishes one that stopped (e.g. the internet dropped).
+
+<details><summary>Installing by hand instead</summary>
 
 ```powershell
-git clone <this repository> screen-censor
-cd screen-censor
 py -3.11 -m venv .venv
 .venv\Scripts\python -m pip install --no-deps -r requirements.txt
 .venv\Scripts\python tools\get_models.py
+.venv\Scripts\python -m pip install onnx onnxconverter-common   # optional: faster models
+.venv\Scripts\python tools\make_fp16.py                         # optional: faster models
 copy config.example.toml config.toml
+.venv\Scripts\python -m censor.background --desktop-shortcut
 ```
 
 `--no-deps` matters: NudeNet and RapidOCR ask for the CPU-only `onnxruntime`, which would clash with
-the GPU build (`onnxruntime-directml`) pinned in `requirements.txt`.
+the GPU build (`onnxruntime-directml`) pinned in `requirements.txt`. The models aren't in the
+repository (they're big and have their own licences); `tools\get_models.py --all` also gets NudeNet
+640m and HotScreen nano. `config.example.toml` explains every setting; without a `config.toml` the
+built-in defaults apply. The API token is generated on first run.
 
-**Models.** They aren't in the repository (379 MB, and they have their own licences);
-`tools\get_models.py` downloads the ones in use into `models\` (HotScreen, the body-outline models,
-YuNet); `--all` also gets NudeNet 640m and HotScreen nano. Optional, ~35% faster detection on the
-graphics card: `.venv\Scripts\python -m pip install onnx onnxconverter-common`, then
-`.venv\Scripts\python tools\make_fp16.py`.
-
-**Settings.** `config.example.toml` has every setting with its explanation; copy it to `config.toml`
-(the app also runs without one, on the built-in defaults). The API token is generated on first run.
+</details>
 
 ## Run
 
