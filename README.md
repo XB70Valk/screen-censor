@@ -1,9 +1,27 @@
-# screen-censor
+# screen-censor: real-time NSFW screen censor and porn blocker for Windows
 
-Your own private, real-time screen censor for Windows. It watches a monitor,
-finds NSFW image content (and, optionally, blocked words on screen), and covers
-them with a pixelate/blur/black box. It runs entirely on your machine and sends
-nothing anywhere.
+**screen-censor** is a free, open-source NSFW filter for Windows that detects nudity anywhere on your
+screen and blurs, pixelates or blacks it out live - in browsers, videos, games and apps, on every
+monitor. It runs entirely on your own PC with GPU-accelerated AI detection and sends nothing anywhere.
+
+**[Download the latest release](https://github.com/XB70Valk/screen-censor/releases/latest)** - extract it
+and double-click `install.bat` ([install steps](#install)).
+
+**Features**
+
+- **Real-time nudity detection** on the whole screen and every monitor, following moving video smoothly
+- **Censor styles**: pixelate, blur, frosted glass, black bar, solid colour, plus "tease" styles
+  (veil, blinds, mesh, pulse, spotlight); rounded or body-shaped censor outlines
+- **Adjustable strictness** from exposed nudity only up to lingerie, swimwear and clothed butts
+- **Porn blocker**: raises strictness while porn sites, NSFW videos or NSFW text are on screen, and can
+  block ~77,000 porn domains
+- **Hide faces** (blur, pixelate, eye bar that follows head tilt, smiley) while NSFW content is shown
+- **Allowlist** for games, apps and sites that should never be censored
+- **Screenshots and recordings show the censor** too (Print Screen, Snipping Tool, OBS)
+- **Self-control and accountability**: tamper log, config file guard, keeper that restarts it, and an
+  accountability report
+- **HTTP control API** so other programs can drive it
+- **Fast**: NudeNet / HotScreen models on the GPU through ONNX Runtime + DirectML (~15 ms a scan)
 
 It is built only from open components (see [Licences](#licences)). It is not a
 copy or modification of any other product.
