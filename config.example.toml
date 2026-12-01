@@ -17,8 +17,9 @@ busy_after_s = 1.0
 # a second, so they don't lag behind. 60 = every frame on a 60 Hz monitor. Costs CPU only
 # while something censored is moving (about a third of a core per monitor at 60), no GPU.
 follow_fps = 60
-# "auto" = fast DXGI desktop duplication where possible, Windows Graphics Capture on HDR
-# monitors, and mss if both fail; or "mss" to always use the old (slow) way.
+# "auto" = fast DXGI desktop duplication where possible (on HDR monitors in 16-bit colour, so
+# censors match the screen's brightness), Windows Graphics Capture where it can't open a monitor,
+# and mss if both fail; or "mss" to always use the old (slow) way.
 method = "auto"
 # Wallpaper Engine's animation doesn't count as the screen changing, so monitors showing it aren't
 # scanned over and over for nothing (windows, the taskbar and anything opening over the wallpaper

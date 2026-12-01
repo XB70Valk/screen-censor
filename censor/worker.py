@@ -814,7 +814,7 @@ class DetectWorker(QThread):
                 #   otherwise                           -> max_fps (busy_fps for endless motion)
                 if hold.active() and t0 - last_move < 0.5:
                     wait = 0.5 / max(1, c["capture"]["follow_fps"])
-                elif grabber.method in ("dxgi", "wgc"):
+                elif grabber.method in ("dxgi", "dxgi-hdr", "wgc"):
                     wait = IDLE_POLL
                 elif main and not main.idle:
                     wait = 0.1  # mss: woken early by the result

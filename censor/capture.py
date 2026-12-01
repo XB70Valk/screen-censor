@@ -3,9 +3,11 @@
 Three methods:
   * DXGI Desktop Duplication (windows-capture): the screen is copied from the GPU in a few ms,
     and Windows tells us when nothing changed, so unchanged frames cost nothing.
+    On HDR monitors duplication gives 16-bit linear colour, which is turned into 8-bit at the
+    monitor's SDR brightness (see "HDR monitors" below). ~8 ms per changed frame.
   * Windows Graphics Capture ("wgc", windows-capture): Windows hands over a new frame on its own
-    thread whenever the screen changes, in normal 8-bit colour even on HDR monitors (where
-    duplication only gives 16-bit linear colour). ~0.5 ms per frame. Used for HDR monitors.
+    thread whenever the screen changes, in 8-bit colour. ~0.5 ms per frame. Used when duplication
+    can't open a monitor.
   * mss (GDI BitBlt): slow (15-35 ms per screen on this PC, and grabs from several threads wait
     for each other), but works everywhere. The fallback when the others fail.
 
@@ -16,11 +18,22 @@ Duplication quirk: a new session's first frame can be all black (Windows only se
 image once something changes), so the starting image always comes from mss, all-black
 duplication frames are ignored, and every RESYNC_S seconds without a reported change an mss grab
 double-checks that duplication hasn't silently stopped reporting changes.
+
+HDR monitors: our overlay is ordinary 8-bit (SDR) content, which Windows shows with white at the
+monitor's "SDR content brightness". So the picture we censor from must be 8-bit on that same
+scale. Windows' own 8-bit captures (graphics capture, mss) get this wrong for areas an app draws
+in HDR (videos and images in Chrome, for example): they come out up to 4x too bright, and so did
+the censor patches over them. Instead we take duplication's 16-bit linear picture, divide by the
+SDR white level and encode it as sRGB, so a patch matches the screen (only HDR highlights brighter
+than SDR white are clipped).
 """
 from __future__ import annotations
 
+import ctypes
+import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import mss
@@ -49,6 +62,83 @@ def pick_monitors(setting) -> list[tuple[int, dict]]:
     if not 1 <= index < len(mons):
         raise SystemExit(f"config: monitor = {index}, but valid numbers are 1..{len(mons) - 1}")
     return [(index, mons[index])]
+
+
+# --- HDR monitors
+
+class _LUID(ctypes.Structure):
+    _fields_ = [("low", ctypes.c_uint32), ("high", ctypes.c_int32)]
+
+
+class _PathInfo(ctypes.Structure):  # DISPLAYCONFIG_PATH_INFO (72 bytes)
+    _fields_ = [("src_adapter", _LUID), ("src_id", ctypes.c_uint32), ("src_mode", ctypes.c_uint32),
+                ("src_flags", ctypes.c_uint32),
+                ("tgt_adapter", _LUID), ("tgt_id", ctypes.c_uint32), ("tgt_mode", ctypes.c_uint32),
+                ("tgt_rest", ctypes.c_uint32 * 8), ("flags", ctypes.c_uint32)]
+
+
+class _ModeInfo(ctypes.Structure):  # DISPLAYCONFIG_MODE_INFO (64 bytes); the source mode in `mode`
+    _fields_ = [("type", ctypes.c_uint32), ("id", ctypes.c_uint32), ("adapter", _LUID),
+                ("mode", ctypes.c_uint32 * 12)]
+
+
+class _SdrWhite(ctypes.Structure):  # DISPLAYCONFIG_SDR_WHITE_LEVEL
+    _fields_ = [("type", ctypes.c_int32), ("size", ctypes.c_uint32), ("adapter", _LUID),
+                ("id", ctypes.c_uint32), ("level", ctypes.c_uint32)]
+
+
+def sdr_white(left: int, top: int) -> float | None:
+    """The SDR white level of the monitor whose top-left corner is (left, top), in scRGB units
+    (1.0 = 80 nits; Windows' "SDR content brightness" slider), or None if Windows won't say."""
+    try:
+        user32 = ctypes.windll.user32
+        n_paths, n_modes = ctypes.c_uint32(), ctypes.c_uint32()
+        QDC_ONLY_ACTIVE_PATHS = 2
+        if user32.GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, ctypes.byref(n_paths),
+                                              ctypes.byref(n_modes)):
+            return None
+        paths, modes = (_PathInfo * n_paths.value)(), (_ModeInfo * n_modes.value)()
+        if user32.QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ctypes.byref(n_paths), paths,
+                                     ctypes.byref(n_modes), modes, None):
+            return None
+        for p in paths[:n_paths.value]:
+            if p.src_mode >= n_modes.value or modes[p.src_mode].type != 1:  # 1 = source mode
+                continue
+            m = modes[p.src_mode].mode  # width, height, pixelFormat, position.x, position.y
+            if (ctypes.c_int32(m[3]).value, ctypes.c_int32(m[4]).value) != (left, top):
+                continue
+            q = _SdrWhite(11, ctypes.sizeof(_SdrWhite), p.tgt_adapter, p.tgt_id, 0)  # GET_SDR_WHITE_LEVEL
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(q)) or not q.level:
+                return None
+            return q.level / 1000.0
+    except Exception:
+        pass
+    return None
+
+
+def _hdr_lut(white: float) -> np.ndarray:
+    """8-bit sRGB for every 16-bit float bit pattern, with `white` (scRGB) as full white."""
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        x = np.arange(65536, dtype=np.uint16).view(np.float16).astype(np.float32) / white
+    x = np.clip(np.nan_to_num(x, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
+    s = np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+    return np.round(s * 255).astype(np.uint8)
+
+
+_HDR_THREADS = max(1, min(8, (os.cpu_count() or 4) // 2))
+_hdr_pool = ThreadPoolExecutor(_HDR_THREADS, "hdr-convert")
+
+
+def _hdr_to_bgr(rgba16f: np.ndarray, lut: np.ndarray) -> np.ndarray:
+    """16-bit float RGBA -> 8-bit BGR through the LUT, in strips on a few threads (numpy's take
+    releases the GIL): ~8 ms for 1920x1080 instead of ~16 ms on one."""
+    bits = rgba16f.view(np.uint16)
+    out = np.empty(bits.shape, np.uint8)
+    h, n = bits.shape[0], _HDR_THREADS
+    cuts = [h * i // n for i in range(n + 1)]
+    list(_hdr_pool.map(lambda i: np.take(lut, bits[cuts[i]:cuts[i + 1]], out=out[cuts[i]:cuts[i + 1]]),
+                       range(n)))
+    return cv2.cvtColor(out, cv2.COLOR_RGBA2BGR)
 
 
 class _WgcStream:
@@ -115,11 +205,14 @@ class Grabber:
         self._sct = mss.MSS()  # always available: start image, resync, fallback
         self._next_resync = 0.0
         self._dup_change = -1e9  # when duplication last reported a changed frame
+        self._hdr_lut: np.ndarray | None = None  # set on HDR monitors (16-bit duplication)
+        self._white = 0.0
         if method == "auto" and index is not None:
             self._start_duplication()
             if self._dup is None:  # HDR monitor, or duplication can't open this output
                 self._start_wgc()
-        self.method = "dxgi" if self._dup is not None else "wgc" if self._wgc is not None else "mss"
+        self.method = ("dxgi-hdr" if self._hdr_lut is not None else "dxgi") if self._dup is not None \
+            else "wgc" if self._wgc is not None else "mss"
 
     # --- Windows Graphics Capture (HDR monitors)
     def _start_wgc(self) -> None:
@@ -174,15 +267,66 @@ class Grabber:
                     break
             if frame is None:
                 self.note = "duplication gave no frame"
-            elif frame.color_format != "bgra8":
-                self.note = f"HDR monitor ({frame.color_format})"
             elif (frame.width, frame.height) != (self.monitor["width"], self.monitor["height"]):
                 self.note = f"duplication size {frame.width}x{frame.height} doesn't match"
+            elif frame.color_format == "rgba16f":
+                if not self._set_white():
+                    self.note = "HDR monitor, but Windows didn't give its SDR brightness"
+                    return
+                image = _hdr_to_bgr(frame.to_numpy(), self._hdr_lut)
+                self._dup = dup
+                # duplication's first frame is the whole screen; if it's black, the first grab
+                # restarts duplication for a real one
+                self._last = image if image[::17, ::23].any() else None
+                self._next_resync = time.monotonic() + RESYNC_S
+                self.note = f"HDR monitor, SDR white {self._white * 80:.0f} nits"
+            elif frame.color_format != "bgra8":
+                self.note = f"duplication colour format {frame.color_format} not supported"
             else:
                 self._dup = dup
                 self._last = None  # the first grab takes the real starting image with mss
         except Exception as e:
             self.note = f"duplication unavailable: {str(e)[:80]}"
+
+    def _set_white(self) -> bool:
+        """(Re)read the HDR monitor's SDR white level; rebuild the colour table if it changed."""
+        white = sdr_white(self.monitor["left"], self.monitor["top"])
+        if not white:
+            return self._hdr_lut is not None  # keep the last known level
+        if abs(white - self._white) > 1e-3:
+            self._white, self._hdr_lut = white, _hdr_lut(white)
+        return True
+
+    def _hdr_resync(self) -> np.ndarray:
+        """HDR monitors' start image and double-check: mss would bring back the too-bright
+        picture, so restart duplication instead (~30 ms); its first frame is the whole screen."""
+        self._set_white()
+        frame = None
+        try:
+            self._dup.recreate()
+            for _ in range(10):
+                frame = self._dup.acquire_frame(20)
+                if frame is not None:
+                    break
+        except Exception as e:
+            self._fall_back_to_mss(f"duplication lost ({str(e)[:60]})")
+            return self._grab_mss()
+        if frame is None:
+            if self._last is not None:
+                self.changed = False
+                return self._last
+            self._fall_back_to_mss("duplication gave no frame")
+            return self._grab_mss()
+        if frame.color_format != "rgba16f" or frame.width != self.monitor["width"]:
+            self._fall_back_to_mss("display mode changed")
+            return self._grab_mss()
+        image = _hdr_to_bgr(frame.to_numpy(), self._hdr_lut)
+        if not image[::17, ::23].any() and not image.any() and self._last is not None:
+            self.changed = False  # an empty first frame, not a real picture
+            return self._last
+        self.changed = self._last is None or not np.array_equal(image, self._last)
+        self._last = image
+        return image
 
     def _fall_back_to_mss(self, reason: str) -> None:
         print(f"[capture] monitor {self.index}: {reason}; switching to mss")
@@ -198,6 +342,8 @@ class Grabber:
         if self._last is None or now >= self._next_resync:
             # Start image, and a periodic double-check that duplication isn't missing changes.
             self._next_resync = now + RESYNC_S
+            if self._hdr_lut is not None:
+                return self._hdr_resync()
             for _ in range(5):  # drop anything queued; mss is newer anyway
                 if self._acquire(0) is None:
                     break
@@ -205,14 +351,20 @@ class Grabber:
         frame = self._acquire(0)
         if self._last is None or self._dup is None:
             # Duplication was just reconnected (start image cleared) or given up: use mss now.
+            if self._dup is not None and self._hdr_lut is not None:
+                return self._hdr_resync()
             return self._grab_mss()
         if frame is None:  # nothing on this monitor changed
             self.changed = False
             return self._last
-        if frame.color_format != "bgra8" or frame.width != self.monitor["width"]:
+        want = "rgba16f" if self._hdr_lut is not None else "bgra8"
+        if frame.color_format != want or frame.width != self.monitor["width"]:
             self._fall_back_to_mss("display mode changed")
             return self._grab_mss()
-        image = cv2.cvtColor(frame.to_numpy(), cv2.COLOR_BGRA2BGR)
+        if self._hdr_lut is not None:
+            image = _hdr_to_bgr(frame.to_numpy(), self._hdr_lut)
+        else:
+            image = cv2.cvtColor(frame.to_numpy(), cv2.COLOR_BGRA2BGR)
         if not image[::17, ::23].any() and not image.any():
             # All black: an empty first frame after (re)connecting, not a real picture.
             self.changed = False

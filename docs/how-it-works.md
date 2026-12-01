@@ -22,7 +22,7 @@
 
 | Part | File | Notes |
 |---|---|---|
-| Capture | `censor/capture.py` | DXGI desktop duplication (`windows-capture`), which reports unchanged frames; Windows Graphics Capture for HDR monitors and wherever duplication can't open a monitor (checked to show the same picture); `mss` as a fallback |
+| Capture | `censor/capture.py` | DXGI desktop duplication (`windows-capture`), which reports unchanged frames, in 16-bit colour on HDR monitors; Windows Graphics Capture wherever duplication can't open a monitor (checked to show the same picture); `mss` as a fallback |
 | Following | `censor/tracking.py` | moves censored areas with the picture between scans (optical flow), so boxes keep up with video |
 | NSFW detection | `censor/detector.py` | HotScreen YOLO11 (default) or NudeNet models, tiled; GPU with automatic CPU fallback (see [Detection models](detection.md#detection-models)) |
 | GPU choice | `censor/gpu.py` | lists graphics adapters; `python -m censor.gpu` |
@@ -160,9 +160,12 @@ What changed:
 - **Capture.** DXGI desktop duplication copies a monitor in 0.1–1.5 ms, instead of 16 ms
   (30 ms at 1440p) with `mss`. It also says when nothing changed, so a static monitor skips detection
   and is re-checked 60 times a second for almost nothing.
-  - **HDR monitors** send 16-bit linear colour through duplication, so they automatically use
-    Windows Graphics Capture, which hands over normal 8-bit colour (checked identical to `mss`). The
-    console prints `capture: wgc (HDR monitor ..., using graphics capture)`. If that fails, `mss`.
+  - **HDR monitors** send 16-bit linear colour through duplication. screen-censor turns it into
+    8-bit itself, with white at the monitor's "SDR content brightness" (read from Windows), because
+    that is how Windows shows the censor. Windows' own 8-bit captures (Graphics Capture, `mss`) make
+    anything an app draws in HDR, such as videos and images in Chrome, up to 4x too bright, so
+    censors over it used to look much brighter than the picture. The conversion takes about 8 ms per
+    changed 1080p frame. The console prints `capture: dxgi-hdr (HDR monitor, SDR white ... nits)`.
   - **The first duplication frame can be all black**, which is a Windows quirk. So the starting image
     comes from `mss`, all-black frames are ignored, and after 2 s without any reported change an
     `mss` grab double-checks that nothing was missed.
