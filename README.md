@@ -20,7 +20,7 @@ and double-click `install.bat` ([install steps](#install)).
 - **Screenshots and recordings show the censor** too (Print Screen, Snipping Tool, OBS)
 - **Self-control and accountability**: tamper log, config file guard, keeper that restarts it, and an
   accountability report
-- **HTTP control API** so other programs can drive it
+- **HTTP control API** so any program can drive it - every setting, locking, schedules ([API reference](API.md))
 - **Fast**: NudeNet / HotScreen models on the GPU through ONNX Runtime + DirectML (~15 ms a scan)
 
 It is built only from open components (see [Licences](#licences)). It is not a
@@ -793,6 +793,8 @@ gone, put it back. On the real screens nothing matched.
 
 ## Control API (let another program take control)
 
+**Full reference: [API.md](API.md)** (every endpoint and setting, with examples).
+
 Another program can take control of screen-censor, change **every setting**, and lock you out of
 changing them, until it releases control. While it's in control:
 
@@ -835,69 +837,9 @@ killed in Task Manager, crashed, or power lost). Gaps under 45 seconds aren't re
 schedules make free time re-lock on its own, a strictness level last a day, or a no-porn week end by
 itself, each without disturbing the others.
 
-**Settings `/settings` accepts** (any combination, in one request):
-
-| Name | Values | Applies |
-|---|---|---|
-| `strictness` | `minimal`, `low`, `normal`, `strict`, `very_strict`, `max` | instantly |
-| `style`, `intensity`, `color` | as in the tray | instantly |
-| `shape` | `rounded` (curve that fully covers each area) / `box` / `body` | instantly |
-| `box_size` | `normal`, `smaller`, `snug`, `tight`, `barely` | within a second |
-| `body_model` | `person`, `object`, `skin`: what the body shape follows | within a second |
-| `face_censor` | `off`, `same`, `blur`, `pixelate`, `black`, `eye_bar`, `emoji`: hide faces too while something NSFW is censored on that monitor | instantly |
-| `spotlight_motion` | `track` (only on uncensored body parts, moving with the picture, switching every 2-4 s) or `orbit` (circles what's censored) | instantly |
-| `spotlight_slip` | 0–0.5: how far the spotlight slips into censored areas now and then (share of its radius; 0 = never) | instantly |
-| `body_refresh_ms` | 100–10000: how often the body shape's outline model looks again | instantly |
-| `test_labels` | list of label names: what test mode adds (see `/options`) | instantly |
-| `start_with_windows` | `true` / `false`: the tray's Start with Windows (put back as it was on release) | instantly |
-| `clothed_butt_scores` | 3 scores 0–1: `[whole screen, tiles, small tiles]` thresholds for clothed butts | instantly |
-| `paused`, `test_mode` | `true` / `false` | instantly |
-| `clothed_butts` | `true` / `false`: also censor clothed butts | instantly |
-| `show_belly` | `true` / `false`: never censor the belly (cut out of the shapes around it) | instantly |
-| `mute_audio` | `true` / `false`: mute apps while they show censored content | instantly |
-| `watchdog` | `true` / `false`: start screen-censor again if it's ended without Quit | instantly |
-| `escalate_enabled` | `true` / `false`: max strictness while porn sites / NSFW videos are open | instantly |
-| `escalate_level` | the strictness level it raises to (default `max`) | instantly |
-| `escalate_hold_minutes` | 0–1440: how long it stays raised after the last one closed | instantly |
-| `escalate_check_files`, `escalate_check_seconds` | also check players' open video files; how often to check (0.5–60 s) | instantly |
-| `model` | `hotscreen`, `hotscreen-nano`, `nudenet`, `nudenet-640` | restarts the monitors |
-| `wide_scan` | `true` / `false`: NudeNet's screen-shaped whole-screen pass | restarts the monitors |
-| `labels` | list of label names (see `/options`) | instantly |
-| `min_score`, `tile_min_score`, `fine_min_score` | 0–1 | instantly |
-| `pulse_period_s` | seconds for one pulse fade cycle, 0.2–600 (default 3) | instantly |
-| `pulse_peak` | 0–1: most visible point of the pulse, or `null` = the intensity's share | instantly |
-| `pulse_floor` | 0–1: least visible point (default 0 = fully pixelated) | instantly |
-| `pulse_level` | 0–1: **hold** the pulse at this visibility (stops the cycle), or `null` to cycle again | instantly |
-| `padding`, `hold_ms`, `strength`, `cross_check_px` | numbers | instantly |
-| `pad_ratio` | 0–1 | instantly |
-| `merge` | `true` / `false` | instantly |
-| `scan` | `fast` / `balanced` / `thorough` | restarts the monitors (about a second) |
-| `monitor` | `"all"`, `0` (primary) or a number | restarts the monitors |
-| `max_fps`, `busy_fps` | numbers | restarts the monitors |
-| `censor_captures` | true / false: screenshots and recordings show the censor too | instantly |
-| `ignore_wallpaper` | true / false: Wallpaper Engine's animation doesn't count as the screen changing | instantly |
-| `follow_fps` | how often censored areas follow moving video, per second (default 60) | instantly |
-| `allowlist_apps`, `allowlist_sites`, `ocr_words` | lists of text | restarts the monitors |
-| `ocr_enabled`, `use_gpu` | `true` / `false` | restarts the monitors |
-| `ocr_interval_ms` | number | restarts the monitors |
-| `detection_enabled` | `true` / `false`: NSFW detection at all (OCR still runs if on) | restarts the monitors |
-| `tile_rows` | list of tile rows 0–8 for every changed frame, `0` = whole screen, e.g. `[0, 2]` | restarts the monitors |
-| `fine_rows`, `fine_interval_ms` | small-content pass: rows 0–8 (0 = off), and how often (ms) | restarts the monitors |
-| `busy_after_s` | 0–60: seconds of non-stop change before a monitor's scans are eased off | restarts the monitors |
-| `capture_method` | `"auto"` (duplication / graphics capture) or `"mss"` | restarts the monitors |
-| `gpu_device` | `"auto"` or a graphics card number (see the startup log) | restarts the monitors |
-| `threads`, `ocr_threads` | 1–64: CPU threads for detection (CPU only) / OCR | restarts the monitors |
-| `gaming_mode` | `"auto"` (follow the GPU), `"on"`, `"off"` | instantly |
-| `gpu_guard_enabled`, `gpu_guard_network_block` | `true` / `false` | instantly |
-| `gpu_guard_on_percent`, `gpu_guard_off_percent` | 1–100 | instantly |
-| `gpu_guard_on_seconds`, `gpu_guard_off_seconds` | seconds | instantly |
-| `gpu_guard_sites`, `gpu_guard_keywords`, `gpu_guard_browsers`, `gpu_guard_players` | lists of text | instantly |
-
-That's every setting in `config.toml` except `[api]` itself (so a controller can't lock itself
-out) and `resolution` (only used by custom model files; the named models set their own).
-`GET /options` lists each setting with what it accepts (`type`, `values` or `min`/`max`) and whether
-it restarts the monitors, so a program can discover them. Checked through the real API: all 77 set
-in one request, each one refuses a bad value, and releasing control brings every one back.
+**Every setting `/settings` accepts** - all of them, with what each takes and does - is in the
+**[API reference (API.md)](API.md)**, along with the `/status` fields, schedules and examples in
+PowerShell, Python, curl and JavaScript. `GET /options` lists the same at run time.
 
 Bad values are rejected with a reason per setting (HTTP 400); good ones in the same request still
 apply. A `strictness` change in the same request is applied first, so explicit values like

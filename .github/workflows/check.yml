@@ -36,6 +36,9 @@ jobs:
         run: |
           python -c "from pathlib import Path; from censor import config; c = config.load(Path('config.example.toml')); print('settings ok:', c['nsfw']['strictness'], c['overlay']['style'])"
 
+      - name: API.md matches the API
+        run: python tools/make_api_docs.py --check
+
       - name: Tools and installer parse
         shell: pwsh
         run: |
