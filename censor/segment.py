@@ -134,7 +134,7 @@ def make(kind: str, use_gpu: bool, gpu_device) -> Segmenter | None:
         seg = None
         if not available(kind):
             print(f"[segment] {kind} outline model not found in {DIR}; using skin colour. "
-                  "See README > Body shape.")
+                  "See docs/look.md > Body shape.")
         else:
             try:
                 seg = Segmenter(kind, use_gpu, gpu_device)

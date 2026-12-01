@@ -71,7 +71,7 @@ SCAN: dict[str, dict] = {
 
 # Detector models. HotScreen (Ultralytics YOLO11, trained on real and anime images, AGPL-3.0 like
 # NudeNet) found 22% more clothed butts and 79 of 80 test-file placements against NudeNet's 55,
-# with the same false-alarm rate, and is cheaper per frame (README > Detection models).
+# with the same false-alarm rate, and is cheaper per frame (docs/detection.md > Detection models).
 # name -> (file, input size, family, menu text). Family picks the scan presets below.
 MODELS = {
     "hotscreen": ("models/hotscreen/hs-real-anime-y11s-640-fp32.onnx", 640, "yolo640",
@@ -103,7 +103,7 @@ def _apply_model(cfg: dict) -> None:
         path = resolve_path(file) if file else ""
         if file and not Path(path).exists():
             print(f"config: model {key!r} isn't downloaded ({path}); using NudeNet 320n. "
-                  "See README > Detection models.")
+                  "See docs/detection.md > Detection models.")
             key, path, res, family = "nudenet", "", 320, "nudenet"
         n["resolution"] = res
     else:  # a custom model file: its input size comes from the file (or `resolution`)
@@ -198,7 +198,7 @@ DEFAULTS: dict = {
         "show_belly": False,
         # Scores a clothed butt needs (whole screen / tiles / small tiles), when that's lower than
         # the strictness level's. Chosen on 300 test-photo placements: 48% of clothed butts
-        # caught, 4% false alarms, nearly all on tight lycra (see README > Clothed butts).
+        # caught, 4% false alarms, nearly all on tight lycra (see docs/detection.md > Clothed butts).
         "clothed_butt_scores": [0.25, 0.40, 0.45],
         "test_mode": False,
         "test_labels": [

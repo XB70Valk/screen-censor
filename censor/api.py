@@ -17,7 +17,7 @@ HTTP + JSON on http://127.0.0.1:<port>, every request needs the token:
                             apply those settings once, that many seconds from now, on their own
                             (one pending change per label; empty settings cancel that label)
 
-See README > Control API, and tools/api_client.py for a ready-made client.
+See API.md, and tools/api_client.py for a ready-made client.
 """
 from __future__ import annotations
 

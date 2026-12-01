@@ -96,7 +96,7 @@ class NsfwDetector:
         square, for models whose input size can change (NudeNet; fixed-size models ignore it)."""
         path = model_path or os.path.join(os.path.dirname(nn_mod.__file__), "320n.onnx")
         if not os.path.exists(path):
-            raise SystemExit(f"NSFW model not found: {path}\nSee README > Detection models.")
+            raise SystemExit(f"NSFW model not found: {path}\nSee docs/detection.md > Detection models.")
         self.model_path = path
         self.threads = threads
         self._providers: list = ["CPUExecutionProvider"]
@@ -111,7 +111,7 @@ class NsfwDetector:
                 self._lock = _gpu_lock(index)
             else:
                 print("[detector] use_gpu = true, but this onnxruntime has no DirectML. "
-                      "Using CPU. See README > Upgrades.")
+                      "Using CPU. See docs/install.md.")
 
         # What the model takes: fixed sizes are read from the file; NudeNet's are free.
         probe = ort.InferenceSession(path, providers=["CPUExecutionProvider"])

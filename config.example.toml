@@ -71,7 +71,7 @@ scan = "balanced"
 # tile_min_score = 0.40   # tile scan
 # fine_min_score = 0.50   # small-content tile scan
 # labels = ["FEMALE_BREAST_EXPOSED", "FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED",
-#           "BUTTOCKS_EXPOSED", "ANUS_EXPOSED"]   # full list in README
+#           "BUTTOCKS_EXPOSED", "ANUS_EXPOSED"]   # full list in docs/detection.md
 # tile_rows = [0, 2]      # scales every frame: 0 = whole screen, N = N rows of tiles
 # fine_rows = 5           # tiny-content pass (0 = off)
 # fine_interval_ms = 400
@@ -190,7 +190,7 @@ pulse_period_s = 3.0   # seconds for one fade from hidden to see-through and bac
 
 [api]
 # Control API: another program can take control, change every setting and lock the tray
-# menu until it releases control (your settings then come back). See README > Control API.
+# menu until it releases control (your settings then come back). See API.md.
 enabled = true
 # "127.0.0.1" = only programs on this PC can connect. Anything else (e.g. "0.0.0.0")
 # lets other computers on your network connect too - only do that on purpose.
@@ -234,7 +234,7 @@ enabled = true
 # Also in the tray menu ("GPU guard") and the API (gaming_mode = "auto" / "on" / "off").
 enabled = true
 # Also block ~77,000 porn domains for the whole PC (hosts file) while gaming mode is on.
-# Needs the admin helper: admin\install.ps1 (see README). Without it this does nothing.
+# Needs the admin helper: admin\install.ps1 (see docs/apps-and-games.md). Without it this does nothing.
 network_block = true
 # GPU load = everything except screen-censor itself (its own detection doesn't count), as in
 # Task Manager's GPU column.
