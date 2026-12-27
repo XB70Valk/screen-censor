@@ -12,6 +12,7 @@
 | **[Apps, games and sound](apps-and-games.md)** | Allowlist for apps and sites, gaming mode (GPU guard) and the network block, muting censored apps, sound in strict mode |
 | **[How it works and speed](how-it-works.md)** | How detection and drawing work, reaction time, keeping up with video, strict mode, known limitations |
 | **[Control API](../API.md)** | Let another program control it: every endpoint and setting, with examples |
+| **[Changelog](../CHANGELOG.md)** | What's new in each version |
 | **[Licences](licences.md)** | This project's licence and the licences of everything it uses |
 
 Every setting is also explained in [`config.example.toml`](../config.example.toml), next to the setting

@@ -1,6 +1,7 @@
 # Publishing a version: push a tag like v1.1  (git tag v1.1 && git push origin v1.1)
 # This builds screen-censor-v1.1.zip (the repository as it is at that tag, in a screen-censor folder) and
-# publishes it as a GitHub release with notes made from the commits since the last version.
+# publishes it as a GitHub release. The text is docs/releases/v1.1.md; without that file, notes made from
+# the commits since the last version.
 # Run it by hand ("Run workflow") to only build the ZIP for a look, without publishing anything.
 name: release
 
@@ -33,7 +34,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$ZIP" --title "screen-censor ${GITHUB_REF_NAME#v}" \
+          title="screen-censor ${GITHUB_REF_NAME#v}"
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [ -f "$notes" ]; then
+            gh release create "$GITHUB_REF_NAME" "$ZIP" --title "$title" --notes-file "$notes"
+            exit
+          fi
+          gh release create "$GITHUB_REF_NAME" "$ZIP" --title "$title" \
             --generate-notes --notes "**Install:** download \`$ZIP\` below, right-click it > **Extract All...**, then double-click **install.bat**. Needs Windows 10 or 11."
 
       - name: Keep the test build (not published)

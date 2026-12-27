@@ -30,6 +30,9 @@ processor).
 3. **Click the red dot** for the control panel, with every setting. Your settings file opens from there
    too (App ▸ Open the settings file).
 
+**Updating:** quit screen-censor first (right-click the red dot > Quit), or the old version keeps running. Extract the new
+ZIP over your folder (your `config.toml` and the models are kept), then run `install.bat` again.
+
 Running `install.bat` again is safe: it skips what's already done, so it also repairs an install or
 finishes one that stopped (e.g. the internet dropped).
 

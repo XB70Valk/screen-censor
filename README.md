@@ -36,6 +36,7 @@ first time) and starts screen-censor. A **red dot** appears in the system tray, 
 | **You choose what's censored** | Strictness levels from exposed genitals only up to lingerie, swimwear and clothed butts, plus an on/off switch for each body part. [→](docs/detection.md) |
 | **Porn blocker** | Raises strictness while porn sites, NSFW videos or NSFW text are on screen; can block ~77,000 porn domains. [→](docs/self-control.md#escalation-porn-sites-and-videos) |
 | **Strict mode** | Optional: shows the screen a moment late (20 ms, up to a second for the best censoring), so only pictures that have been checked are ever seen. Sound is delayed too. Can switch itself on while a porn site or video is open. [→](docs/how-it-works.md#strict-mode) |
+| **Teasing** | Optional: the censors play with you, with dares, treats, punishments and surprises. [→](docs/teasing.md) |
 | **Hides faces** | Blur, pixelate, an eye bar that follows head tilt, or a smiley - while NSFW content is shown. [→](docs/look.md#hiding-faces) |
 | **Leaves trusted apps alone** | Games, apps and sites on your allowlist are never covered. [→](docs/apps-and-games.md) |
 | **Covers screenshots and recordings** | Print Screen, the Snipping Tool and recorders like OBS capture the censor too. [→](docs/self-control.md#screenshots-and-recordings-show-the-censor) |
@@ -67,6 +68,7 @@ swimwear, so any beach photo shows how it looks. [More](docs/install.md#testing-
 | **[Apps, games and sound](docs/apps-and-games.md)** | Allowlist, gaming mode, network block, muting |
 | **[How it works and speed](docs/how-it-works.md)** | Detection, reaction time, video, limitations |
 | **[Control API](API.md)** | Every endpoint and setting, with examples |
+| **[Changelog](CHANGELOG.md)** | What's new in each version |
 | **[Licences](docs/licences.md)** | This project and everything it uses |
 
 ## FAQ
@@ -89,8 +91,9 @@ self-control features make it harder to switch off *quietly*: every change is lo
 [More](docs/self-control.md)
 
 **How do I update?**
-Download the new release and extract it over your folder (your `config.toml` and the models are kept),
-then double-click `install.bat` again.
+Quit screen-censor first (right-click the red dot > **Quit**), or the old version keeps running. Then download the new
+release, extract it over your folder (your `config.toml` and the models are kept) and double-click `install.bat` again.
+[What's new in each version](CHANGELOG.md)
 
 **How do I uninstall?**
 In the tray: turn off **Start with Windows**, then **Quit**. If you installed the keeper or the network
