@@ -103,7 +103,7 @@ def main() -> int:
     cv2.imencode(".png", grid(tiles, 4))[1].tofile(str(out_dir / "intensity_preview.png"))
 
     tiles = []
-    for style in ("veil", "blinds", "mesh", "spotlight"):
+    for style in ("veil", "blinds", "mesh", "lace", "spotlight"):
         for level in config.INTENSITY:
             tiles.append(tile(censor(img, regions, dict(o, style=style, intensity=level), padded),
                               f"{style} - {level}"))

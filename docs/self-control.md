@@ -24,17 +24,22 @@ put back or kept, and the watchdog / keeper starting it again. Kept under ~1 MB.
 
 config.toml can't be edited to loosen censoring. The app remembers the settings it last accepted
 (`logs\config_accepted.json`: what it started with, plus every change made in the tray menu, the
-place to change settings). Every 2 s while it runs, and once at startup (for edits made while it
+place to change settings; a change made there accepts that one setting, not other edits that happen to be
+in the file). Every 2 s while it runs, and once at startup (for edits made while it
 wasn't running), the file is compared with them: a change that loosens censoring is put back in
 the file, logged, and a tray notice says so; a change that makes it stricter (or doesn't matter)
 is kept, and applies at the next Restart as before.
 
 Loosening (`censor/fileguard.py` RULES): a lower strictness / scan / escalation level, a smaller box
 size, a lighter intensity, a tease style instead of a hiding one, hiding faces off, protective
-switches off (detection, clothed butts, OCR, escalation and its text check, the watchdog, muting),
-`show_belly` or gaming mode on, higher score thresholds, shorter holds, fewer checks per second, apps
-or sites added to an allowlist / ignore list, words, labels or sites taken off a list, not every
-monitor, or the API host changed. Tested: lower strictness, an allowlisted app, and the watchdog
+switches off (detection, clothed butts, single parts, OCR, escalation and its text check and strict mode, the
+watchdog, muting, strict mode or a shorter delay for it, drawing on the graphics card, which it needs,
+NudeNet's screen-shaped look, merging),
+`show_belly` or gaming mode on, the teasing director on, its treats showing more, its following the scene or leaving parts bare, chips where you click, a see-through style for one part, a weaker detector or one of your own, fewer or no small tiles, a see-through or
+thinner censor, higher score thresholds, shorter holds, fewer checks per second, apps
+or sites added to an allowlist / ignore list, words, labels, sites, recorders, browsers or players taken off a
+list, not every monitor, or the API host changed. A setting taken out of the file counts as its default. A file
+with a typo in it is reported by line, and the app doesn't start on it. Tested: lower strictness, an allowlisted app, and the watchdog
 and text check switched off while it wasn't running were all put back; a bigger box size and
 `show_belly = false` were kept; a tray change was accepted; live, an edit to `strictness =
 "minimal"` was put back within 2 s.
@@ -124,11 +129,12 @@ restarts the watchdog too, so ending one of the two brings it straight back.
 
 ## Escalation (porn sites and videos)
 
-`[escalate] enabled = true` (default; also tray > Max strictness while porn sites / videos are
-open, and the API's `escalate_enabled`) raises strictness to `max` while a porn website or an
+`[escalate] enabled = true` (also tray > Max strictness while porn sites / videos are
+open, and the API's `escalate_enabled`; off in the example settings) raises strictness to `max` while a porn website or an
 NSFW video is open, and writes what happened to `logs\escalation.log` (and the main log).
 
-What it looks at, every 2 seconds in its own thread (~11 ms a check):
+What it looks at, every 2 seconds in its own thread (~11 ms a check), and within 0.2 s when a browser or
+player shows another title:
 
 - **Websites:** browser windows, open or minimized, whose title names a porn site or keyword from
   the `[gpu_guard]` lists (`sites`, `keywords`), or contains one of the ~77,000 porn domains in
@@ -152,7 +158,20 @@ While it's raised:
 - `GET /status` shows it under `escalation`: whether it's raised, since when, what it goes back to
   and in how long, and what's open.
 
-The log, for a test with harmless stand-ins (a blank window titled like a porn page, an empty file
+### Strict mode by itself
+
+`[escalate] strict_mode = true` (off by default; tray > Strict mode while porn sites / videos are open; the API's
+`escalate_strict_mode`) switches [strict mode](how-it-works.md#strict-mode) on when one of these opens, and
+off again `hold_minutes` after the last one closed. So the screen (and the sound) is only late while it matters.
+
+- It's its own switch: it works with raising strictness off, and with it on you get both.
+- With the check for NSFW words on too, those count as well.
+- Strict mode switched on by hand stays on.
+- A page counts from when its title is there, so the first moment of it is shown the usual way.
+
+### What the log looks like
+
+For a test with harmless stand-ins (a blank window titled like a porn page, an empty file
 named `porn_clip.mp4`):
 
 ```text
@@ -173,6 +192,7 @@ level = "max"          # any strictness level
 hold_minutes = 10      # stay raised this long after the last one closed (0 = go back at once)
 check_seconds = 2
 check_files = true     # also look at the video files media players have open
+strict_mode = false    # strict mode by itself while one of them is open
 ```
 
 Not covered: videos streamed in a player by a neutral name, and media players that aren't on the

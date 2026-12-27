@@ -13,6 +13,10 @@ app that makes itself topmost (some full-screen viewers and players) can cover t
 Each overlay therefore checks ~10x a second whether any visible window is in front of it on its
 monitor and, if so, moves itself back to the front (without taking focus). A WinEvent hook also
 does this the moment the foreground app changes, which is when such windows jump forward.
+
+There are two windows a monitor: this Qt one, and in front of it a plain one (CardWindow) that the
+graphics card draws in by itself (gpu_draw.py, [overlay] gpu_drawing). When the card doesn't draw,
+its window is empty and the censor is painted here. "Blocked" panels are always painted here.
 """
 from __future__ import annotations
 
@@ -58,6 +62,33 @@ _user32.SetWinEventHook.restype = wintypes.HANDLE
 _EVENT_SYSTEM_FOREGROUND = 0x0003
 _WINEVENT_OUTOFCONTEXT, _WINEVENT_SKIPOWNPROCESS = 0x0, 0x2
 
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+_kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+
+
+class _WndClass(ctypes.Structure):
+    _fields_ = [("style", wintypes.UINT), ("lpfnWndProc", ctypes.c_void_p), ("cbClsExtra", ctypes.c_int),
+                ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HANDLE), ("hIcon", wintypes.HANDLE),
+                ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HANDLE),
+                ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR)]
+
+
+_user32.RegisterClassW.argtypes = [ctypes.POINTER(_WndClass)]
+_user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                    wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+_user32.CreateWindowExW.restype = wintypes.HWND
+_user32.SetLayeredWindowAttributes.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_ubyte, wintypes.DWORD]
+_user32.SetLayeredWindowAttributes.restype = wintypes.BOOL
+_user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.DestroyWindow.argtypes = [wintypes.HWND]
+
+_CARD_CLASS = "ScreenCensorCard"
+# topmost, click-through (transparent + layered), no taskbar entry, never takes focus, and nothing
+# of its own to show (no redirection bitmap): only what the card draws in it
+_CARD_STYLE = 0x8 | 0x20 | 0x80000 | 0x80 | 0x08000000 | 0x00200000
+
 _overlays: list["Overlay"] = []
 _hook = None  # (handle, callback) kept alive for the life of the app
 
@@ -101,6 +132,35 @@ def screen_for_monitor(monitor: dict) -> QScreen:
     return QGuiApplication.primaryScreen()
 
 
+class CardWindow:
+    """An empty, see-through, click-through window over one monitor, for the graphics card to draw in.
+    Make and close it on the UI thread (its messages go through Qt's event loop)."""
+    _registered = False
+
+    def __init__(self, monitor: dict):
+        module = _kernel32.GetModuleHandleW(None)
+        if not CardWindow._registered:
+            cls = _WndClass(lpfnWndProc=ctypes.cast(_user32.DefWindowProcW, ctypes.c_void_p).value,
+                            hInstance=module, lpszClassName=_CARD_CLASS)
+            if not _user32.RegisterClassW(ctypes.byref(cls)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            CardWindow._registered = True
+        self.hwnd = _user32.CreateWindowExW(_CARD_STYLE, _CARD_CLASS, "screen-censor", 0x80000000,  # WS_POPUP
+                                            monitor["left"], monitor["top"], monitor["width"], monitor["height"],
+                                            None, None, module, None)
+        if not self.hwnd:
+            raise ctypes.WinError(ctypes.get_last_error())
+        _user32.SetLayeredWindowAttributes(self.hwnd, 0, 255, 2)  # LWA_ALPHA: as opaque as it's drawn
+
+    def show(self) -> None:
+        _user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE
+
+    def close(self) -> None:
+        if self.hwnd:
+            _user32.DestroyWindow(self.hwnd)
+            self.hwnd = None
+
+
 class Overlay(QWidget):
     def __init__(self, screen: QScreen):
         super().__init__(
@@ -115,6 +175,7 @@ class Overlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self._patches: list[tuple[tuple[int, int, int, int], QImage]] = []
         self._blocks: list[tuple[int, int, int, int]] = []
+        self._card: CardWindow | None = None
         self.setScreen(screen)
         self.setGeometry(screen.geometry())
         self.raises = 0  # how often something covered us and we moved back on top
@@ -130,9 +191,35 @@ class Overlay(QWidget):
         _install_foreground_hook()
         self._top_timer.start(100)
 
+    def add_card_window(self, monitor: dict, exclude: bool = True) -> int | None:
+        """A window in front of this one for the graphics card to draw in (its handle), or None if
+        that isn't possible. exclude: hide it from screen capture; without that it's not used."""
+        if QGuiApplication.platformName() != "windows":  # nothing is to show on the real screen (tests)
+            return None
+        window = None
+        try:
+            window = CardWindow(monitor)
+            if exclude and not _user32.SetWindowDisplayAffinity(window.hwnd, WDA_EXCLUDEFROMCAPTURE):
+                raise ctypes.WinError(ctypes.get_last_error())
+            window.show()
+        except OSError as e:
+            print(f"[overlay {self.label}] no window for the graphics card to draw in: {e}")
+            if window is not None:
+                window.close()
+            return None
+        self._card = window
+        return window.hwnd
+
+    def hwnds(self) -> list[int]:
+        """Its windows' handles, back to front."""
+        return [int(self.winId())] + ([self._card.hwnd] if self._card is not None else [])
+
     def retire(self) -> None:
         """Remove this overlay for good (e.g. its monitor was unplugged or switched off)."""
         self._top_timer.stop()
+        if self._card is not None:
+            self._card.close()
+            self._card = None
         if self in _overlays:
             _overlays.remove(self)
         self._patches = []
@@ -141,13 +228,15 @@ class Overlay(QWidget):
 
     def _covered(self):
         """The first visible window (not ours) in front of us that overlaps our monitor, or None."""
-        me = int(self.winId())
+        ours = self.hwnds()
         mine = wintypes.RECT()
-        _user32.GetWindowRect(me, ctypes.byref(mine))
+        _user32.GetWindowRect(ours[0], ctypes.byref(mine))
         hwnd = _user32.GetTopWindow(None)
         while hwnd:
-            if hwnd == me:
-                return None
+            if hwnd in ours:
+                ours.remove(hwnd)
+                if not ours:
+                    return None
             if _user32.IsWindowVisible(hwnd) and _pid_of(hwnd) != _OWN_PID:
                 cloaked = wintypes.DWORD()
                 _dwmapi.DwmGetWindowAttribute(hwnd, _DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
@@ -167,8 +256,9 @@ class Overlay(QWidget):
             return
         cover = self._covered()
         if cover:
-            _user32.SetWindowPos(int(self.winId()), _HWND_TOPMOST, 0, 0, 0, 0,
-                                 _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_NOOWNERZORDER)
+            for hwnd in self.hwnds():
+                _user32.SetWindowPos(hwnd, _HWND_TOPMOST, 0, 0, 0, 0,
+                                     _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_NOOWNERZORDER)
             self.raises += 1
             now = time.monotonic()
             if now - self._last_raise_msg > 10:
@@ -180,12 +270,14 @@ class Overlay(QWidget):
                           "moved it back on top")
 
     def set_capture_excluded(self, excluded: bool) -> bool:
-        """Hide (or un-hide) this window from screen capture. Call after show()."""
-        hwnd = int(self.winId())
-        ok = _user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE if excluded else WDA_NONE)
-        if not ok:
-            print(f"[overlay] SetWindowDisplayAffinity failed, error {ctypes.get_last_error()}")
-        return bool(ok)
+        """Hide (or un-hide) this monitor's windows from screen capture. Call after show()."""
+        done = True
+        for hwnd in self.hwnds():
+            ok = _user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE if excluded else WDA_NONE)
+            if not ok:
+                print(f"[overlay] SetWindowDisplayAffinity failed, error {ctypes.get_last_error()}")
+            done = done and bool(ok)
+        return done
 
     @Slot(list)
     def set_patches(self, patches: list) -> None:

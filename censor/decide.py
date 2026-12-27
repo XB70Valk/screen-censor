@@ -10,6 +10,8 @@ Two rules:
      for any coarser scan - thumbnails - are judged on their score alone.
      On 2 minutes of recorded YouTube this removed every false alarm (6 -> 0) while the test
      photo was still caught at every size it was caught before.
+Detections zoom.check confirmed (checked) skip both: they were already judged on a sharper,
+mirrored look.
 """
 from __future__ import annotations
 
@@ -34,7 +36,12 @@ def select(dets: list[Detection], labels: set[str], n: dict, width: int, height:
     bellies = [d for d in dets if d.label in config.BELLIES] if n.get("show_belly") else []
     keep = []
     for d in dets:
-        if d.label not in labels or d.score < config.threshold_for(n, d.rows, d.label):
+        if d.label not in labels:
+            continue
+        if d.checked:  # zoom.check judged it on a sharper look (its score is that look's)
+            keep.append(d)
+            continue
+        if d.score < config.threshold_for(n, d.rows, d.label):
             continue
         # Clothed butts are too subtle for the coarse scans to confirm (the whole-screen scan rarely
         # sees one the tiles found), so the check mostly throws real hits away: on 300 test-photo

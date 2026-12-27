@@ -1,8 +1,10 @@
 """Screen capture, one Grabber per thread.
 
-Three methods:
-  * DXGI Desktop Duplication (windows-capture): the screen is copied from the GPU in a few ms,
-    and Windows tells us when nothing changed, so unchanged frames cost nothing.
+Four methods, tried in this order:
+  * DXGI Desktop Duplication with the picture converted on the graphics card (gpu_capture.py): a
+    thread that Windows wakes for every new frame, so a change is noticed at once (Grabber.wait).
+  * The same duplication through the windows-capture package, asked again and again whether
+    anything changed, and converted on the processor.
     On HDR monitors duplication gives 16-bit linear colour, which is turned into 8-bit at the
     monitor's SDR brightness (see "HDR monitors" below). ~8 ms per changed frame.
   * Windows Graphics Capture ("wgc", windows-capture): Windows hands over a new frame on its own
@@ -11,7 +13,7 @@ Three methods:
   * mss (GDI BitBlt): slow (15-35 ms per screen on this PC, and grabs from several threads wait
     for each other), but works everywhere. The fallback when the others fail.
 
-All three leave our overlay out of the image because it sets WDA_EXCLUDEFROMCAPTURE.
+All of them leave our overlay out of the image because it sets WDA_EXCLUDEFROMCAPTURE.
 After grab(), `changed` says whether the screen differs from the previous grab.
 
 Duplication quirk: a new session's first frame can be all black (Windows only sends a real
@@ -30,6 +32,7 @@ than SDR white are clipped).
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes
 import os
 import threading
 import time
@@ -65,6 +68,29 @@ def pick_monitors(setting) -> list[tuple[int, dict]]:
 
 
 # --- HDR monitors
+
+class _DevMode(ctypes.Structure):  # DEVMODEW, as far as the refresh rate
+    _fields_ = [("a", ctypes.c_byte * 68), ("size", ctypes.c_ushort), ("b", ctypes.c_byte * 114),
+                ("hz", ctypes.c_uint), ("c", ctypes.c_byte * 32)]
+
+
+def refresh_hz(monitor: dict) -> float:
+    """How many times a second this monitor redraws (60 if Windows won't say)."""
+    class Info(ctypes.Structure):  # MONITORINFOEXW
+        _fields_ = [("size", ctypes.c_uint), ("rects", ctypes.c_long * 8), ("flags", ctypes.c_uint),
+                    ("name", ctypes.c_wchar * 32)]
+    try:
+        u, at = ctypes.WinDLL("user32"), ctypes.wintypes.POINT(monitor["left"] + 1, monitor["top"] + 1)
+        u.MonitorFromPoint.restype, u.MonitorFromPoint.argtypes = ctypes.c_void_p, (ctypes.wintypes.POINT, ctypes.c_uint)
+        info, mode = Info(ctypes.sizeof(Info)), _DevMode()
+        mode.size = ctypes.sizeof(mode)
+        if (u.GetMonitorInfoW(ctypes.c_void_p(u.MonitorFromPoint(at, 2)), ctypes.byref(info))
+                and u.EnumDisplaySettingsW(info.name, -1, ctypes.byref(mode)) and 20 <= mode.hz <= 1000):
+            return float(mode.hz)
+    except Exception:
+        pass
+    return 60.0
+
 
 class _LUID(ctypes.Structure):
     _fields_ = [("low", ctypes.c_uint32), ("high", ctypes.c_int32)]
@@ -192,8 +218,8 @@ class _WgcStream:
 class Grabber:
     def __init__(self, monitor: dict, index: int | None = None, method: str = "auto"):
         """index: the monitor's number (as from pick_monitors), needed for duplication / wgc.
-        method: "auto" (duplication if possible, else wgc - HDR monitors, or duplication not
-        available - else mss) or "mss"."""
+        method: "auto" (duplication on the graphics card, else through windows-capture, else wgc,
+        else mss) or "mss"."""
         self.monitor = {k: monitor[k] for k in ("left", "top", "width", "height")}
         self.index = index
         self.changed = True
@@ -201,18 +227,84 @@ class Grabber:
         self._last: np.ndarray | None = None
         self._dup = None
         self._wgc: _WgcStream | None = None
+        self._gpu_seq = 0
+        self.when = 0.0          # when the last picture was on screen (time.perf_counter()), if known
+        self._to = None          # hand_over()
         self._wgc_seq = 0
+        self._gpu = None  # gpu_capture.Stream
         self._sct = mss.MSS()  # always available: start image, resync, fallback
         self._next_resync = 0.0
         self._dup_change = -1e9  # when duplication last reported a changed frame
         self._hdr_lut: np.ndarray | None = None  # set on HDR monitors (16-bit duplication)
         self._white = 0.0
         if method == "auto" and index is not None:
-            self._start_duplication()
-            if self._dup is None:  # HDR monitor, or duplication can't open this output
-                self._start_wgc()
+            self._start_gpu()
+            if self._gpu is None:
+                self._start_polled()
+        if self._gpu is None:
+            self._name_method()
+
+    def _start_polled(self) -> None:
+        self._start_duplication()
+        if self._dup is None:  # duplication can't open this output
+            self._start_wgc()
+
+    def _name_method(self) -> None:
         self.method = ("dxgi-hdr" if self._hdr_lut is not None else "dxgi") if self._dup is not None \
             else "wgc" if self._wgc is not None else "mss"
+
+    # --- duplication converted on the graphics card
+    def _start_gpu(self) -> None:
+        try:
+            from .gpu_capture import Stream
+            m = self.monitor
+            stream = Stream(m, lambda: sdr_white(m["left"], m["top"]), self._grab_slow, f"monitor {self.index} capture")
+        except Exception as e:
+            self.note += f"graphics-card capture unavailable: {str(e)[:80]}; "
+            return
+        if not stream.wait_first(2.0) or stream.closed:
+            stream.stop()
+            self.note += f"graphics-card capture gave no picture{': ' + stream.error if stream.error else ''}; "
+            return
+        self._gpu, self.method = stream, "dxgi-hdr" if stream.hdr else "dxgi"
+        stream.on_picture = self._to
+        self.note = "converted on the graphics card"
+
+    def _grab_slow(self) -> np.ndarray:
+        """mss, on whichever thread asks (its handles belong to the thread that made them)."""
+        with mss.MSS() as sct:
+            return cv2.cvtColor(np.asarray(sct.grab(self.monitor)), cv2.COLOR_BGRA2BGR)
+
+    def _grab_gpu(self) -> np.ndarray:
+        stream = self._gpu
+        frame, seq = stream.latest()
+        if stream.closed:
+            print(f"[capture] monitor {self.index}: {stream.error or 'graphics-card capture stopped'}; "
+                  "switching to the slower way")
+            stream.stop()
+            self._gpu, self.when = None, 0.0
+            self._start_polled()
+            self._name_method()
+            return self.grab()
+        self.changed = seq != self._gpu_seq
+        self._gpu_seq, self._last, self.when = seq, frame, stream.when.get(seq, 0.0)
+        return frame
+
+    def hand_over(self, to) -> None:
+        """Call to(gpu_capture.Picture) with every new picture from now on (None: stop), if the
+        capture runs on the graphics card."""
+        self._to = to
+        if self._gpu is not None:
+            self._gpu.on_picture = to
+
+    def wait(self, seconds: float, wake: threading.Event, frames: bool = True) -> None:
+        """Until `wake` is set, `seconds` have passed or (frames) the screen changed."""
+        stream = self._gpu
+        if stream is not None:
+            stream.on_change = wake if frames else None
+            if frames and stream.latest()[1] != self._gpu_seq:
+                return  # changed since the last grab
+        wake.wait(seconds)
 
     # --- Windows Graphics Capture (HDR monitors)
     def _start_wgc(self) -> None:
@@ -398,6 +490,8 @@ class Grabber:
 
     def grab(self) -> np.ndarray:
         """Return the monitor as a BGR image (height x width x 3, uint8)."""
+        if self._gpu is not None:
+            return self._grab_gpu()
         if self._dup is not None:
             return self._grab_dxgi()
         if self._wgc is not None:
@@ -406,6 +500,9 @@ class Grabber:
 
     def close(self) -> None:
         self._dup = None
+        if self._gpu is not None:
+            self._gpu.stop()
+            self._gpu = None
         if self._wgc is not None:
             self._wgc.stop()
             self._wgc = None

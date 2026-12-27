@@ -4,13 +4,19 @@
 
 **On this page:** 
 - [Styles](#styles)
+- [A style for each part](#a-style-for-each-part)
+- [Edges, words and fading](#edges-words-and-fading)
+- [More life: coming and going, jelly, beat, chips](#more-life)
 - [Spotlight](#spotlight)
 - [Hiding faces](#hiding-faces)
 - [Body shape](#body-shape)
+- [Exact shape](#exact-shape)
+- [Holding still](#holding-still)
 
 ## Styles
 
-**How censored areas look** is set by `[overlay] style`, `intensity` and `color`, or from the tray:
+**How censored areas look** is set by `[overlay] style`, `intensity` and `color`, or on the control panel's
+**Look** page, with a picture of each:
 
 | Style | Look |
 |---|---|
@@ -22,16 +28,42 @@
 | `label` | "CENSORED" written on `color` |
 | `static` | TV noise |
 | `stripes` / `checker` | hazard stripes / checkerboard in `color` |
+| `hexagons` | honeycomb mosaic |
+| `dots` | a dot per block, bigger where it's brighter, like a printed photo |
+| `thermal` | blurred and coloured by brightness, like a heat camera |
+| `glitch` | a mosaic whose bands jump aside, 8 times a second |
+| `hearts` | hearts on `color` |
+| `ascii` | letters and signs in the picture's colours, denser where it's brighter |
+| `oil` | big overlapping brush strokes: the colours are there, no detail |
+| `curtain` | red velvet that sways. With [teasing](teasing.md) on, treats draw it open. Never see-through otherwise |
 | **Tease styles** (the picture partly shows through) | |
 | `veil` | milky see-through haze: shapes and colours read through, details only faintly |
 | `blinds` | bars in `color` with thin slits you can peek through (about 30% of the area visible at light, 9% at max) |
 | `mesh` | a net in `color` with little windows onto the picture |
 | `pulse` | slowly fades between fully pixelated and almost visible, about every 3 s (never fully clear). Speed, range, or a fixed level: `pulse_period_s`, `pulse_peak`, `pulse_floor`, `pulse_level` in `[overlay]` or through the API |
+| `heartbeat` | like `pulse`, in the rhythm of a heart: a little shows with every double beat, 50 a minute (0.4 x `pulse_period_s` each) |
+| `lace` | a net in `color` with little heart-shaped windows |
+| `peek` | pixelated, with a small window where the mouse points. Stare for 2.5 s and it closes; it opens again once the mouse has been away for a second. Without the graphics card's drawing it stays closed |
+| `almost` | blurred, clears up bit by bit (two steps forward, one back), trembles near the top and snaps shut. 18 s a round (6 x `pulse_period_s`) |
+| `tiles` | a mosaic whose tiles flip open and shut like little shutters, a few at a time |
+| `searchlight` | a mosaic with a slanted strip of clear picture sweeping across, there and back |
+| `tide` | clears slowly from the edges inwards, then rushes back. The middle never shows |
+| `steam` | steamed-up glass: wipe it with the mouse to see through; it fogs over again in 2-3 s. However much you wipe, no more is open at once than the intensity allows: past that all of it gets mistier. Rub for 4 s and it stays shut for 3 (with [teasing](teasing.md#workouts-for-wiping-too-much) on, too much of it is a workout) |
+| `shy` | a see-through blur that covers up when the mouse comes near, and slowly opens again once it has gone |
+| `puzzle` | a finer mosaic in shuffled pieces: it's all there, but nothing is in its place. Never see-through |
+| `smoke` | thick drifting smoke: wave it away with the mouse, it swirls aside and closes again. The same limits as `steam` |
+| `shatter` | cracked glass: every shard shows a shifted bit of the picture, blocky. Nothing is in its place, and never see-through |
+| `hologram` | the picture in blue light behind scan lines that drift and flicker; it shows a little between them |
 | `spotlight` | the whole monitor is blurred, except one round window that keeps moving around what's censored, just missing it, and now and then rests on a face (see [Spotlight](#spotlight)) |
 
+`almost`, `tiles`, `searchlight`, `tide`, `steam`, `shy`, `puzzle`, `smoke`, `shatter` and `hologram` need the graphics card's drawing; without it
+they're a plain mosaic. To have the censors play with you instead of keeping one style, see [Teasing](teasing.md).
+
 For the tease styles, `intensity` sets how much shows through: `lightest` is nearly all of it,
-`max` barely, but still see-through. `pulse` and `spotlight` redraw continuously while they're on
-screen; the others only redraw when the picture changes.
+`max` barely, but still see-through. (For `peek`, `steam`, `smoke` and `searchlight`, how big and how clear the open part is; for `puzzle` and `shatter`, how fine the mosaic.) The settings
+guard treats changing from a hiding style to a tease style as loosening. `pulse`, `heartbeat`, `peek`,
+`glitch`, `spotlight`, `curtain` and the ten just named redraw continuously while they're on screen; the others only when the
+picture changes.
 
 `intensity` (`lightest`, `light`, `medium`, `heavy`, `max`) sets the block size relative to the box:
 lightest is half of light (finer blocks, more detail shows), light keeps rough shapes, max leaves
@@ -44,6 +76,64 @@ purple, yellow, or any `"#RRGGBB"`. To see them all side by side on a harmless p
 
 This writes `output\styles_preview.png`, `output\intensity_preview.png` and
 `output\tease_preview.png`.
+
+## A style for each part
+
+Each part can have a style of its own: honeycomb on one, black on another, lace on a third. Set it on the control panel's
+**What's hidden** page (or tray > A style for each part, the API's `part_styles`), or in `config.toml`:
+
+```toml
+[overlay]
+part_styles = {breasts = "hexagons", covered_butts = "black"}
+```
+
+- The names are those of [the parts](detection.md#choosing-whats-censored). Parts you don't name look the way `style` says, and strength, colour,
+  shape and edge are the same for all.
+- Any style but `spotlight`, which hides the whole screen. With `spotlight` as your `style`, these don't count.
+- Where parts that touch are joined into one block (box sizes normal and smaller), only those that look alike are now.
+- While [teasing](teasing.md) gives a treat or a punishment, that's how all of them look.
+- Works with either way of drawing, and in strict mode.
+
+## Edges, words and fading
+
+These are drawn by the graphics card (`[overlay] gpu_drawing`, on by default). None of them can show
+more than the censor alone does.
+
+- **Edge** - `[overlay] edge` (also tray > Edge around the censor, and the API): `soft` (the censor itself
+  fades out around its shape), `line`, `glow`, or `beat` (a glow with a heartbeat). It follows the
+  censor's outline, whatever its shape, and is always outside it. `edge_width` is 1-40 px, `edge_color`
+  as `color`.
+- **Words** - `[overlay] caption` (also tray > Words on the censor, and the API): `own` writes `label_text`
+  across every censor big enough for it, `teasing` and `strict` a line that changes every 5 seconds
+  (teasing you, or telling you off). They also replace "CENSORED" in the `label` style.
+- **Fading** - `[overlay] fade_ms` (default 120): when an outline is redrawn or a censor goes away, the old
+  shape fades out under the new one instead of jumping. The new shape is there in full from the first
+  moment. Not while the picture moves, nor in tease styles.
+
+## More life
+
+All off by default, on the control panel's **Look** page (or tray > More life in the censors, and the API). They need the graphics
+card's drawing. **None of them uncovers anything, but for the chips**: a censor's whole shape is covered from its first drawing to its last.
+
+- **Coming and going** - `[overlay] transition`:
+  - `soft` (default): it's just there, and fades out.
+  - `zip`: teeth run down the middle and pull it shut; the same way back when it goes.
+  - `slam`: it drops in from above and shakes. It flies off again.
+  - `grow`: from the middle outwards, and back into it.
+  - `burn`: glowing edges eat their way across.
+  - `surprise`: another one of them every time.
+
+  A new censor takes 0.45 s; until it's there, its place is black. One that a scan missed for a moment (0.6 s) doesn't
+  come in all over again, and neither does one that moves. Tease styles don't show how they go.
+- **Jelly** - `jelly`: when what's under it moves fast (150 px/s or more) the censor stretches after it, wobbles and
+  settles. It covers its own place all the while; the stretch is on top of that.
+- **Beat sync** - `beat_sync`: it swells and lights up with the beat of whatever is playing. It only asks Windows how loud the
+  PC's usual output is, 100 times a second. Nothing is recorded, and nothing leaves the app. Muted apps make no beat.
+- **Chips** - `damage`: click on the censor and a piece breaks off, with cracks around it. It grows back in 8 seconds. All open
+  chips together never show more than the tease styles do at your intensity (a fifth at `max`, 45% at `medium`, three quarters at `lightest`):
+  past that the oldest close. **Whatever is under the censor gets the click too**, as always. No chips while
+  [escalation](self-control.md) is on, nor during a teasing punishment, a "no" or red light. Reaching for the censor still gets you caught.
+  The settings guard treats switching it on in `config.toml` as loosening.
 
 ## Spotlight
 
@@ -99,6 +189,8 @@ nothing censored are left alone.
 - `body`: within the rounded shape, only the person is covered, following their outline, so
   background beside them (sea, sky, a towel, the room) stays visible. See
   [Body shape](#body-shape) below.
+- `exact`: only the censored part itself, following its own outline (a breast, a butt, genitals),
+  with no oval around it. See [Exact shape](#exact-shape) below.
 
 **Overlapping areas join up**, with every shape and box size. Censored areas whose shapes overlap
 or touch are drawn as one patch, with the style applied once over all of them: one pixel grid
@@ -112,6 +204,10 @@ Checked on 7,114 random boxes and merged groups: no pixel of any box was left un
 screen, 100% of every detection box was covered. (That holds at box sizes `normal` to `snug`;
 `tight` and `barely`, below, deliberately shrink the box first.) A rounded shape is about 1.6× the box's area, so
 it covers a little more around the edges than a box does.
+
+**Drawn by the graphics card.** With `[overlay] gpu_drawing = true` (the default, also in the tray and
+the API) all of this is drawn by the graphics card, several times faster. The styles look the same; see
+[how it works](how-it-works.md#drawing-on-the-graphics-card).
 
 **Box size.** `[overlay] box_size` (also tray > Box size, and the API) decides how far the censor
 reaches past what the detector found, from the strictness level's generous padding down to just
@@ -183,8 +279,9 @@ finds the outline:
 
 | `body_model` | What it is | Time per outline (RTX 3060) | Covers (beach photo) |
 |---|---|---|---|
-| **`person`** (default) | U²-Net human segmentation: the whole person, clothes included | ~37 ms | 61% |
-| `object` | MobileSAM, given each detection box: just the thing inside it (tightest) | ~130 ms | 53% |
+| **`person`** (default) | U²-Net human segmentation: the whole person, clothes included | ~24 ms | 61% |
+| `object` | MobileSAM, given each detection box: just the thing inside it (tightest) | ~75 ms per box | 53% |
+| `part` | body-part segmentation: just the part itself (breast, genitals), from YOLO11 segmentation models you put in `models\parts` (none come with screen-censor). Tested: good on breasts (outlines ~70% of the box, never missed), often finds nothing on genitals, nothing for butts - then only the oval inside each box is covered | ~22 ms per model | |
 | `skin` | skin colour, no model | drawn every frame | 72% |
 
 ("Covers" is the share of the censored rectangles that's covered; the rounded shape covers 84%.)
@@ -217,6 +314,112 @@ worst 5% of the time 94%; the rounded shape 98.5–99.8%), with 65–70 redraws 
 The models are in `models\segment\` (from rembg's model releases, Apache-2.0): `u2net_human_seg.onnx`
 (176 MB), `mobile_sam.encoder.onnx` (28 MB) and `sam_vit_h_4b8939.decoder.onnx` (16.5 MB). If
 they're missing, the app says so and uses skin colour.
+
+## Exact shape
+
+`[overlay] shape = "exact"` (also tray > Shape, and the API) covers only the censored part itself:
+the outline of the breast, butt or genitals the detector found, with a thin margin, and nothing
+else. There's no oval or curve around it as with the other shapes, and no box: the censor has the
+part's own shape.
+
+- **How.** MobileSAM is given each detection on its own: a close crop (15% of the box around it) and the box plus its centre point as the prompt. The
+  outline may reach 10% past the box, gets a margin of ~2% of the area's size so its edge never
+  shows a sliver of what's under it, and has its holes filled. It runs in the background like the
+  body shape (`body_refresh_ms`) and follows the picture in between.
+- **Model.** MobileSAM re-exported for 512-px input with its encoder in half precision
+  (`models\segment\mobile_sam_512.encoder-fp16.onnx` 14 MB + `mobile_sam_512.decoder.onnx` 16 MB,
+  made by `tools\export_mobile_sam.py` from MobileSAM's own `mobile_sam.pt`, Apache-2.0). Each
+  close crop is a small part enlarged, so 1024 px added work but no detail. Per box on the explicit
+  screenshots, against rembg's 1024-px MobileSAM (the `object` model): 17 ms instead of 75, covers
+  82% of each detection box instead of 79% (under half covered: 2% of boxes instead of 12%), and
+  reaches past the box less (31% of its area instead of 39%). Without these two files the exact
+  shape uses the `object` model.
+- **Speed.** Also:
+  - each box's outline is remembered and only worked out again when the picture under it
+    changes; a still picture costs nothing after its first outlines. The remembered outline is
+    found again where its picture has moved to (see [Holding still](#holding-still));
+  - a new area is outlined at once (not at the next `body_refresh_ms`), new boxes first, and each
+    area's outline is drawn as soon as it's ready;
+  - MobileSAM may use at most 35% of the graphics card's time (with the fast model ~20 boxes a
+    second), and it waits (up to 50 ms) for a scan in progress to finish, so detection always goes
+    first. Boxes it hasn't got to keep their oval, or their last outline, until a later round: on a
+    page of 23 thumbnails, 39 outlines were made in its first 1.5 s.
+  - its picture goes to the graphics card as bytes and is normalised there, with the padding
+    kept exactly zero: 9.2 ms a box instead of 12.1, the same outlines (December 2026, on its own:
+    6.7 ms for the encoder and 1.2 ms for the decoder);
+  - Tried and not used: sharing one crop between boxes (coverage fell from 79% to 18-61%), half
+    precision of rembg's model (broken outlines), the Intel graphics (~500 ms a box), the CPU (~310
+    ms), and NVIDIA's CUDA engine (onnxruntime-gpu 1.32) instead of DirectML: slower here, 32 ms
+    against 15 for the 512 encoder and 7.5 against 5.7 ms for HotScreen. TensorRT 10.14 (fp16,
+    the version onnxruntime-gpu 1.32 is built for) was measured too: the 512 encoder in 4.5-5.9 ms
+    against DirectML's 9.1-9.8 (fp16), HotScreen no faster (5.3-5.4 against 5.1-5.5 ms), the
+    decoder the same (1.3-1.6 ms). ~4 ms a box isn't worth ~2.9 GB of NVIDIA-only libraries, a
+    second runtime (it can't share the app's environment with DirectML's) and a ~5-minute engine
+    build per model on first use.
+- **Misses.** If MobileSAM finds less than 75% of the oval inside a detection box, that box gets
+  the oval instead, since a miss must never uncover a detection. (It was 40%: on a close-up the
+  outline could then take in a third of the part and still count.) A box near that line doesn't
+  flick between the two: one that has its oval keeps it until the outline covers 83%, and one
+  with an outline gets the oval only below 67%. Until an area's first outline
+  arrives (a fraction of a second), and if MobileSAM is missing, areas have the rounded shape.
+- **Words** found by OCR keep the rounded shape: they have no outline to follow.
+- **Box size** decides how much room the outline gets, and how big the oval is that covers a part until its outline is
+  there. (Before 23 December 2026 it did nothing here, and every size worked like `normal`.)
+
+  | Size | Room around what was found (share of the strictness level's padding) | First oval |
+  |---|---|---|
+  | `normal` | 50% | through the corners of that box |
+  | `smaller` | 40% | 1.3 x the box |
+  | `snug` | 30% | 1.25 x |
+  | `tight` | 20% | 1.2 x |
+  | `barely` | 13% | 1.15 x |
+
+  At `tight` and `barely` a censor is also let go sooner: after 6 or 4 scans in a row (and at least a quarter of a second)
+  that found nothing there, not only after `hold_ms`. A place that couldn't be looked at closely yet doesn't count. And a
+  box is drawn with half the level's padding on top while it's uncertain: the picture under it was just replaced, or no
+  scan has found it again for 0.12 s.
+- **Old boxes go when they're replaced.** When a scan finds a part again, older boxes of the same part that are at least 60%
+  inside the new one go at once. They used to stay until `hold_ms` ran out: on moving video 16-21 boxes were drawn where a
+  fresh look found 3.
+- **Close-up models (optional, not included).** If `models\parts\close\` holds a segmentation model for a part
+  (`breasts.onnx`, `female_genitals.onnx`, `male_genitals.onnx`: YOLO segmentation, 320-px input), it draws that part's
+  outline from a close crop, and MobileSAM does the rest. Its outline counts only if it fills 15% of the box and spans it
+  from side to side; one breast of two doesn't. Only the parts being censored are loaded, one at a time, after
+  censoring has started: loading one stops the whole program for about half a second.
+- **Belly** (`show_belly`): nothing to cut out, an exact shape doesn't reach it.
+
+Measured on 43 parts the detector found in explicit screenshots (normal strictness, the fast
+outline model):
+
+| Part | Share of its detection box covered: median (lowest) |
+|---|---|
+| Breasts | 94% (82%) |
+| Butts | 96% (80%) |
+| Female genitals | 100% (79%) |
+| Male genitals | 87% (77%) |
+| Anus | 100% (100%) |
+
+The rest of each box is mostly background around the part; an oval drawn in a box covers 79% of
+it. The exact shape is 59% of the rounded shape's area (58–69% per screenshot) and 87% of the body
+shape's (MobileSAM). 14 of 85 boxes got their oval. The real worker loop with this shape on
+a moving picture drew a censor in 509 of 511 drawings, with no errors.
+
+Timed in the real worker loop on in-memory frames (explicit screenshots appearing on a dark screen,
+RTX 3060, while the censor itself ran on four monitors):
+
+| | First censor (median) | Exact shape (median) | 90% of parts covered within | Outline round | Scan |
+|---|---|---|---|---|---|
+| First version (every box, every refresh, 1024 px) | ~45 ms | - | 375 ms | 0.2-0.9 s (0.4-3 s live) | 80-145 ms |
+| Remembered outlines, 35% share | 41-46 ms | ~205 ms | 196-236 ms | 66-133 ms | 20-75 ms |
+| **+ 512-px half-precision model** | **29 ms** | **100 ms** | **105 ms** | **29-70 ms** | **19-54 ms** |
+
+With the rounded shape, 90% of parts are covered within 132-151 ms (was 163-184: scans no longer
+wait behind background work between their zoom-in checks). Outlines take turns on the graphics card
+with small-content tiles where something new appeared, and go ahead of the other tiles.
+
+The prompt and crop were picked by measurement, prompted with the padded boxes the censor draws:
+the centre point took parts found under 30% of their box from 7–36% to 0–7% (breasts 33% to 0%,
+butts 36% to 7%), and the close crop covered more of each detection than half a box of context.
 
 If you set `labels`, `min_score`, `padding` and so on explicitly in `config.toml`, those keep
 their values whichever level you pick.
@@ -263,8 +466,8 @@ How it stays quick:
 
 - The main scan and the small-image pass each run in their own thread, so neither delays the other
   or the drawing. Censored areas follow moving pictures in between (see [Speed](how-it-works.md#speed)).
-- GPU work runs in chunks of 9 images through a fair queue: a main scan goes ahead of small-image
-  chunks, from any monitor.
+- GPU work runs in small pieces (NudeNet: 9 images; HotScreen: one) through a fair queue: a main
+  scan goes ahead of small-image work, from any monitor.
 - A monitor that has been changing non-stop for 1 s (a video, an animated wallpaper) is scanned at
   `busy_fps` (15) and does the small-image pass half as often.
 
@@ -280,3 +483,40 @@ These measurements use a harmless swimsuit photo with test-mode labels. Real exp
 through the same model and box geometry, but wasn't part of the testing.
 - `[ocr] words`: matched case-insensitively anywhere in a line.
 - `[allowlist] apps`: apps that are never censored (see below).
+
+## Holding still
+
+The censor stays put on a still picture and moves with the picture when it moves, without
+wobbling, flickering or a shimmering mosaic:
+
+- **The mosaic moves with the picture.** Pixelate, blur, frosted, veil and pulse work on a grid of
+  blocks fixed to the picture, not to the censor's box. Before, the blocks were counted from the
+  box's corner and sized from the box, so whenever a box moved or changed size by a pixel
+  (smoothing, each scan's slightly different box), every block in it changed. Block sizes also
+  come in steps (... 16, 20, 24, 28, 32, 40 ...), so a box a few pixels bigger keeps its blocks.
+- **Outlines hold still with the picture** (body and exact shapes). Each outline is placed where
+  its picture is and moved along with it, never stretched over the area's box, so the box
+  growing and shrinking doesn't reshape it; a moving one is also drawn where its picture will be
+  when the drawing reaches the screen. The exact shape's margin and smoothing are worked out once
+  per outline. A remembered outline is put where the picture under it is now (found by phase
+  correlation), not on each scan's slightly different box, and is still recognised after the
+  picture has moved (before, a box that had moved a third of its size lost its outline and fell
+  back to its oval until MobileSAM got round to it again).
+- **No flicker between outline and oval** (see Misses above), and **quick results don't move
+  boxes**: a scan's quick first result only adds new boxes (see
+  [detection](detection.md#precision-zoom-check-confirmation-per-part-scores)).
+
+Measured in the real worker loop on in-memory frames (nothing shown on screen): the 7 explicit
+screenshots, each panned 150 px back and forth, exact shape, pixelate, comparing each drawing with
+the one before in the picture's own coordinates (two runs each for "after"):
+
+| | Before | After |
+|---|---|---|
+| Share of the shape that changes per drawing at 120 px/s: median / 90th percentile | 1.38% / 11.3% | 0.26-0.34% / 3.8-4.1% |
+| ... at 240 px/s | 1.71% / 12.4% | 0.37-0.41% / 3.4-4.0% |
+| Mosaic change per drawing where it stays covered (0-255), 120 px/s: median / 90th | 3.0 / 9.0 | 0.2 / 3.4 |
+| Still picture: shape change median / 90th | 0.01% / 0.06% | 0.01% / 0.05% |
+
+Time to censor is unchanged (first censor 26 ms, exact outline 88 ms, median). What's left is
+mostly real change: MobileSAM outlining a box afresh when the picture under it changes, and boxes
+appearing or going.

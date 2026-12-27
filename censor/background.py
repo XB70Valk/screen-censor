@@ -7,8 +7,10 @@ from __future__ import annotations
 import ctypes
 import io
 import os
+import re
 import subprocess
 import sys
+import threading
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -27,37 +29,47 @@ CREATE_NO_WINDOW = 0x08000000
 # --- log file ---------------------------------------------------------------------------------
 
 class _LogFile(io.TextIOBase):
-    """A text stream that timestamps each line, flushes immediately and rotates at 2 MB."""
+    """A text stream that timestamps each line, flushes immediately and rotates at 2 MB. Any thread may
+    write to it, and a log that can't be written (disk full, say) never stops who's writing."""
 
     def __init__(self, path: Path):
         self.path = path
-        self._partial = ""
+        self._partial: dict[int, str] = {}  # thread -> its line so far
+        self._lock = threading.Lock()
         self._open()
 
     def _open(self):
         self.path.parent.mkdir(exist_ok=True)
-        if self.path.exists() and self.path.stat().st_size > LOG_MAX_BYTES:
-            old = self.path.with_name("censor.old.log")
-            old.unlink(missing_ok=True)
-            self.path.rename(old)
+        self._full = LOG_MAX_BYTES
+        if self.path.exists() and (size := self.path.stat().st_size) > LOG_MAX_BYTES:
+            try:
+                os.replace(self.path, self.path.with_name(self.path.stem + ".old.log"))
+            except OSError:  # another program has it open: go on in this one, and try again later
+                self._full = size + LOG_MAX_BYTES // 10
         self._f = open(self.path, "a", encoding="utf-8", errors="replace")
 
     def writable(self) -> bool:
         return True
 
     def write(self, s: str) -> int:
-        self._partial += s
-        while "\n" in self._partial:
-            line, self._partial = self._partial.split("\n", 1)
-            self._f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
-        self._f.flush()
-        if self._f.tell() > LOG_MAX_BYTES:
-            self._f.close()
-            self._open()
+        me = threading.get_ident()
+        with self._lock:
+            *lines, rest = (self._partial.pop(me, "") + s).split("\n")
+            if rest:
+                self._partial[me] = rest
+            if lines:
+                now = time.strftime("%Y-%m-%d %H:%M:%S")
+                try:
+                    if self._f.closed:
+                        self._open()
+                    self._f.write("".join(f"{now} {line}\n" for line in lines))
+                    self._f.flush()
+                    if self._f.tell() > self._full:
+                        self._f.close()
+                        self._open()
+                except OSError:
+                    pass
         return len(s)
-
-    def flush(self) -> None:
-        self._f.flush()
 
 
 def log_to_file() -> None:
@@ -75,6 +87,11 @@ _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
 _kernel32.CreateMutexW.restype = wintypes.HANDLE
 _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+_kernel32.CreateEventW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+_kernel32.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+_kernel32.CreateEventW.restype = _kernel32.OpenEventW.restype = wintypes.HANDLE
+_kernel32.SetEvent.argtypes = [wintypes.HANDLE]
+_kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 _ERROR_ALREADY_EXISTS = 183
 _mutex = None
 
@@ -93,6 +110,26 @@ def release_single_instance() -> None:
         _mutex = None
 
 
+_PANEL = "Local\\screen-censor-open-panel"  # an event: set it and the running copy opens its control panel
+
+
+def panel_requests():
+    """The running copy's: a function that says whether another copy has asked for the control panel since the last call."""
+    handle = _kernel32.CreateEventW(None, False, False, _PANEL)
+    return lambda: bool(handle) and _kernel32.WaitForSingleObject(handle, 0) == 0
+
+
+def ask_for_panel() -> bool:
+    """From another copy: have the running one open its control panel. False if it can't."""
+    handle = _kernel32.OpenEventW(2, False, _PANEL)  # EVENT_MODIFY_STATE
+    if not handle:
+        return False
+    ctypes.windll.user32.AllowSetForegroundWindow(-1)  # it may come to the front
+    done = bool(_kernel32.SetEvent(handle))
+    _kernel32.CloseHandle(handle)
+    return done
+
+
 def start_new_copy(extra_args: list[str]) -> None:
     """Start a fresh windowless copy (used by Restart)."""
     subprocess.Popen([str(PYTHONW), "-m", "censor", *extra_args], cwd=str(ROOT),
@@ -104,14 +141,17 @@ def start_new_copy(extra_args: list[str]) -> None:
 def make_shortcut(link: Path) -> None:
     """A .lnk that starts screen-censor with no console window."""
     link.parent.mkdir(parents=True, exist_ok=True)
+
+    def text(path) -> str:  # PowerShell takes all of these for the end of a '...' text
+        return re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(path))
     ps = (
         "$s = New-Object -ComObject WScript.Shell; "
-        f"$l = $s.CreateShortcut('{link}'); "
-        f"$l.TargetPath = '{PYTHONW}'; "
+        f"$l = $s.CreateShortcut('{text(link)}'); "
+        f"$l.TargetPath = '{text(PYTHONW)}'; "
         "$l.Arguments = '-m censor'; "
-        f"$l.WorkingDirectory = '{ROOT}'; "
+        f"$l.WorkingDirectory = '{text(ROOT)}'; "
         "$l.Description = 'screen-censor (runs in the background; tray icon to control it)'; "
-        + (f"$l.IconLocation = '{ICON}'; " if ICON.exists() else "")
+        + (f"$l.IconLocation = '{text(ICON)}'; " if ICON.exists() else "")
         + "$l.Save()"
     )
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],

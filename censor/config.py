@@ -11,7 +11,10 @@ and saves the choice back into config.toml (save_setting), keeping the file's co
 from __future__ import annotations
 
 import copy
+import json
+import os
 import re
+import time
 import tomllib
 from pathlib import Path
 
@@ -26,6 +29,25 @@ COVERED_INTIMATE = [  # underwear, lingerie, swimwear over intimate areas
 ]
 SKIN = ["BELLY_EXPOSED", "MALE_BREAST_EXPOSED"]
 CLOTHED_BUTT = "BUTTOCKS_COVERED"  # NudeNet's label for butts under clothing (any kind)
+# What can be switched on and off by itself ([nsfw] never_censor / always_censor, tray > What to
+# censor, the API): name -> (menu text, detector labels). The strictness level decides about the rest.
+PARTS: dict[str, tuple] = {
+    "breasts": ("Bare breasts", ("FEMALE_BREAST_EXPOSED",)),
+    "female_genitals": ("Female genitals", ("FEMALE_GENITALIA_EXPOSED",)),
+    "male_genitals": ("Male genitals", ("MALE_GENITALIA_EXPOSED",)),
+    "butts": ("Bare butts", ("BUTTOCKS_EXPOSED",)),
+    "anus": ("Anus", ("ANUS_EXPOSED", "ANUS_COVERED")),
+    "covered_breasts": ("Breasts in a bra, swimwear or clothes", ("FEMALE_BREAST_COVERED",)),
+    "covered_genitals": ("Crotch in underwear or swimwear", ("FEMALE_GENITALIA_COVERED",)),
+    "covered_butts": ("Butts in clothes", ("BUTTOCKS_COVERED",)),
+    "belly": ("Bare belly", ("BELLY_EXPOSED",)),
+    "male_chest": ("Bare male chest", ("MALE_BREAST_EXPOSED",)),
+    "armpits": ("Bare armpits", ("ARMPITS_EXPOSED",)),
+    "feet": ("Bare feet", ("FEET_EXPOSED",)),
+}
+
+
+PART_OF = {label: part for part, (_, labels) in PARTS.items() for label in labels}
 
 
 def _level(labels, scores, padding, pad_ratio, merge, hold_ms):
@@ -87,8 +109,9 @@ SCAN_640: dict[str, dict] = {
     "fast": {("nsfw", "tile_rows"): [0], ("nsfw", "fine_rows"): 0, ("nsfw", "fine_interval_ms"): 0},
     "balanced": {("nsfw", "tile_rows"): [0], ("nsfw", "fine_rows"): 2,
                  ("nsfw", "fine_interval_ms"): 600},
+    # over and over: 50 ms from the start of one pass (~60 ms) to the next, 100 on a busy monitor
     "thorough": {("nsfw", "tile_rows"): [0], ("nsfw", "fine_rows"): 3,
-                 ("nsfw", "fine_interval_ms"): 400},
+                 ("nsfw", "fine_interval_ms"): 50},
 }
 
 
@@ -130,15 +153,65 @@ STYLES = {
     "static": "TV static",
     "stripes": "Hazard stripes",
     "checker": "Checkerboard",
+    "hexagons": "Honeycomb mosaic",
+    "dots": "Dots (like a printed photo)",
+    "thermal": "Heat camera",
+    "glitch": "Glitch (blocks that jump about)",
+    "hearts": "Hearts",
+    "ascii": "ASCII art (letters and symbols)",
+    "oil": "Oil painting (big brush strokes)",
+    "curtain": "Curtain (red velvet that sways)",
     # Tease styles: the picture partly shows through (see effects.py).
     "veil": "Tease: see-through veil",
     "blinds": "Tease: blinds (peek through gaps)",
     "mesh": "Tease: mesh (little windows)",
     "pulse": "Tease: pulse (fades in and out)",
+    "heartbeat": "Tease: heartbeat (shows a little with every beat)",
+    "lace": "Tease: lace (little heart-shaped windows)",
+    "peek": "Tease: peek (a window under the mouse; stare and it closes)",
     "spotlight": "Tease: spotlight (the screen hidden, a window wanders just past it)",
+    # These need the graphics card's drawing (without it they're a plain mosaic, like peek).
+    "almost": "Tease: almost (slowly clears up, snaps shut just before)",
+    "tiles": "Tease: tiles (little shutters flip open and shut)",
+    "searchlight": "Tease: searchlight (a strip of light sweeps over)",
+    "tide": "Tease: tide (clears from the edges, never the middle)",
+    "steam": "Tease: steam (wipe it with the mouse, it fogs over again)",
+    "shy": "Tease: shy (covers up when the mouse comes near)",
+    "puzzle": "Tease: puzzle (all there, but in shuffled pieces)",
+    "smoke": "Tease: smoke (thick and drifting, the mouse swirls it away)",
+    "shatter": "Tease: shattered glass (every shard shows a shifted bit)",
+    "hologram": "Tease: hologram (scan lines that flicker and drift)",
 }
 # Intensity: block size (pixelate/blur/frosted) as a share of the box's short side,
 # so big boxes don't keep recognisable shapes. Also scales stripes/checker/static.
+# styles that let some of the picture through (see effects.py, fileguard.py)
+TEASE = frozenset({"veil", "blinds", "mesh", "pulse", "heartbeat", "lace", "peek", "spotlight",
+                   "almost", "tiles", "searchlight", "tide", "steam", "shy", "puzzle", "smoke", "shatter", "hologram"})
+# What's drawn around a censor, outside it (gpu_draw.py; only when the graphics card draws).
+EDGES = {
+    "none": "None",
+    "soft": "Soft (fades out around it)",
+    "line": "Line",
+    "glow": "Glow",
+    "beat": "Glow with a heartbeat",
+}
+# How a censor comes and goes (lively.py; only when the graphics card draws). It covers everything from the first
+# moment all the same: what moves is its look.
+TRANSITIONS = {
+    "soft": "Soft (fades)",
+    "zip": "Zip (zips shut, unzips to go)",
+    "slam": "Slam (slams down, flies off)",
+    "grow": "Grow (from the middle, and back into it)",
+    "burn": "Burn (burns in, burns away)",
+    "surprise": "Surprise me (another one every time)",
+}
+# Words on every censor (gpu_draw.py) and what the "label" style says (effects.caption_line).
+CAPTIONS = {
+    "off": "Off",
+    "own": "Your own words (label_text)",
+    "teasing": "Teasing",
+    "strict": "Strict",
+}
 INTENSITY = {"lightest": 0.025, "light": 0.05, "medium": 0.10, "heavy": 0.17, "max": 0.30}
 # For the tease styles, intensity sets how much of the real picture shows through
 # (lightest = nearly all of it ... max = barely visible, but still see-through). For the
@@ -188,10 +261,25 @@ DEFAULTS: dict = {
         "wide_scan": True,
         "use_gpu": True,
         "gpu_device": "auto",
+        # Keep the graphics card's clock up while screens are watched, so the first scan after a
+        # quiet spell isn't 3-10x slower (detector._KeepReady).
+        "keep_gpu_ready": True,
         "threads": 4,
         "cross_check_px": 24,  # see decide.py; 0 turns the cross-scale check off
+        # Look again at each find on a sharp, full-resolution crop, straight and mirrored, and
+        # keep borderline ones only if both views agree; fits every box tighter (zoom.py).
+        "zoom_check": True,
+        # A weak new find (score under 0.6) is censored only once two scans in a row see it.
+        "confirm_weak": True,
+        # Per body part scores, overriding the strictness level's: {label = [whole screen, tiles,
+        # small tiles]}, e.g. {"BUTTOCKS_EXPOSED" = [0.30, 0.45, 0.55]}. Empty = one score for all.
+        "part_scores": {},
         # Also censor clothed butts (jeans, leggings, shorts, skirts) at every strictness level.
         "clothed_butts": False,
+        # Parts never / always censored, whatever the strictness level (names: PARTS). A part in both
+        # is censored.
+        "never_censor": [],
+        "always_censor": [],
         # Never censor the belly: bare-belly detections aren't censored (even at "max" or while
         # escalated), and the belly the detector finds is cut out of the censor shapes around it
         # (worker / shapes.carve), keeping every detected box covered.
@@ -218,6 +306,23 @@ DEFAULTS: dict = {
                 # what the "body" shape follows (see BODY_MODELS / segment.py), and how often the
                 # outline model looks at the picture again while something's censored
                 "body_model": "person", "body_refresh_ms": 300,
+                # draw the censor on the graphics card (gpu_draw.py) instead of the processor
+                "gpu_drawing": True,
+                # strict mode: the card shows its own copy of the screen, this much (ms) behind the real
+                # one, and only pictures that have been scanned. New content waits up to strict_small_ms
+                # for the small-content scan too. Needs gpu_drawing.
+                "strict": False, "strict_delay_ms": 20, "strict_small_ms": 120,
+                # around each censor (see EDGES), how wide in px and in which colour; and how long
+                # (ms) an old shape takes to fade out under the new one. Only when the card draws.
+                "edge": "none", "edge_width": 6, "edge_color": "white", "fade_ms": 120,
+                # more that only the card draws (lively.py): how a censor comes and goes (see TRANSITIONS), whether it
+                # wobbles when what's under it moves fast, pulses with the sound that's playing, and chips where you
+                # click on it (what shows through the chips is never more than the intensity's share: TEASE_VISIBLE)
+                "transition": "soft", "jelly": False, "beat_sync": False, "damage": False,
+                # a style of their own for some parts: {PARTS name = style}, e.g. { breasts = "hearts" }
+                "part_styles": {},
+                # words on the censors (see CAPTIONS), and your own / what the "label" style says
+                "caption": "off", "label_text": "CENSORED",
                 # spotlight tease: how far its window slips into what's censored now and then
                 # (share of the window's radius; 0 = never)
                 "spotlight_slip": 0.15,
@@ -228,13 +333,21 @@ DEFAULTS: dict = {
                 # Pulse style (see effects.pulse_visibility). None = automatic / cycling.
                 "pulse_period_s": 3.0, "pulse_peak": None, "pulse_floor": 0.0, "pulse_level": None},
     # Mute an app's sound while something in its window is censored (see audio.py).
-    "audio": {"mute_censored": True},
+    # delay_with_strict: play all sound later too in strict mode, so it stays with the picture
+    # (see sound_delay.py).
+    "audio": {"mute_censored": True, "delay_with_strict": True},
+    # The teasing director (see tease.py): censors that play with you. show: how much a treat may let through.
+    "tease": {"enabled": False, "mood": "playful", "pace": "normal", "show": "nothing", "punish": "sometimes",
+              "surprises": True, "words": True, "follow_mouse": True,
+              # follow_scene: your intensity goes lighter in a calm scene and heavier in an intense one. uncover: how
+              # often a censored part is left bare for a moment (then all of it shows, whatever `show` says).
+              "follow_scene": False, "uncover": "never"},
     # Escalation (see escalate.py): while a porn website or an NSFW video (by its title or file
     # name) is open, raise strictness to `level`, until hold_minutes after the last one closed,
     # and log it in logs\escalation.log. Uses the site / keyword / browser / player lists from
     # [gpu_guard]. check_files: also look at the video files media players have open.
     "escalate": {"enabled": True, "level": "max", "hold_minutes": 10, "check_seconds": 2,
-                 "check_files": True,
+                 "check_files": True, "strict_mode": False,
                  # on-screen text (OCR): its own switch, as it costs GPU / CPU (escalate.TextWatch)
                  "check_text": False, "text_seconds": 5, "text_min_matches": 2,
                  "text_ignore_apps": []},
@@ -265,7 +378,8 @@ _ALIASES = {"very strict": "very_strict", "verystrict": "very_strict", "maximum"
             "black_bar": "black", "blackbar": "black", "bar": "black", "censored": "label",
             "noise": "static", "glass": "frosted", "gray": "grey",
             "tease": "veil", "see_through": "veil", "seethrough": "veil", "blind": "blinds",
-            "net": "mesh", "fade": "pulse", "spot": "spotlight", "peephole": "spotlight",
+            "letters": "ascii", "painting": "oil", "velvet": "curtain", "glass_shards": "shatter", "shattered": "shatter",
+            "net": "mesh", "fade": "pulse", "heart_beat": "heartbeat", "honeycomb": "hexagons", "halftone": "dots", "spot": "spotlight", "peephole": "spotlight",
             "lighter": "lightest", "very_light": "lightest", "very light": "lightest"}
 
 
@@ -298,11 +412,13 @@ def _apply_preset(cfg: dict, presets: dict, name_key: str) -> None:
 
 
 SHAPES = {"rounded": "Rounded (curves around the area)", "box": "Box",
-          "body": "Body (follows the outline of the body inside each area)"}
+          "body": "Body (follows the outline of the body inside each area)",
+          "exact": "Exact (the outline of each censored part itself; needs MobileSAM)"}
 # What the "body" shape follows: an outline model (models\segment, see segment.py) or skin colour.
 BODY_MODELS = {
     "person": "Person outline (U2-Net, clothes included)",
     "object": "Object outline (MobileSAM, tightest)",
+    "part": "Just the body part (part models in models\\parts, if you have them)",
     "skin": "Skin colour (no model)",
 }
 
@@ -317,6 +433,30 @@ FACE_CENSOR = {
     "emoji": "Smiley",
 }
 
+# The teasing director's settings (tease.py), and what the tray says about them.
+TEASE_MOODS = {
+    "gentle": "Gentle  -  treats come easily",
+    "playful": "Playful  -  about half the time, and it bluffs",
+    "cruel": "Cruel  -  long waits, mostly no",
+}
+TEASE_PACES = {"slow": "Slow", "normal": "Normal", "fast": "Fast"}
+TEASE_SHOW = {
+    "nothing": "Nothing  -  a treat is hearts, still fully covered",
+    "little": "A little  -  up to a fifth shows, for a few seconds",
+    "more": "More  -  from a fifth up to nearly half",
+    "lots": "A lot  -  from a fifth up to 60%",
+    "most": "Nearly everything  -  from a fifth up to three quarters",
+}
+TEASE_PUNISH = {
+    "never": "Never",
+    "sometimes": "Sometimes  -  half the times you're caught, and now and then for no reason",
+    "often": "Often  -  nearly every time, and more at random",
+}
+TEASE_UNCOVER = {
+    "never": "Never",
+    "sometimes": "Sometimes  -  one part, every minute or so, for a few seconds",
+    "often": "Often  -  one part, every 20 seconds or so",
+}
 # How the spotlight tease's window moves (spotlight.py).
 SPOTLIGHT_MOTIONS = {
     "track": "Tracks a body part, then switches",
@@ -348,26 +488,83 @@ _BOX_GEOMETRY = {
 }
 
 
+# The "exact" shape: name -> (share of the level's padding the outline model's box gets, how far the oval shown until
+# the outline is there reaches, in half box sizes: 1.41 goes through the box's corners). The model outlines whatever
+# is in its box, so padding makes the outline itself take in more than the part (docs/look.md > Exact shape). The box
+# is never shrunk: that would cut the outline short. Last: after how many complete scans in a row with nothing there
+# a box goes (0: only once it's hold_ms old). On moving video those left-over boxes were most of the extra.
+_EXACT_FIT = {
+    "normal": (0.5, 2 ** 0.5, 0),
+    "smaller": (0.4, 1.3, 0),
+    "snug": (0.3, 1.25, 0),
+    "tight": (0.2, 1.2, 6),
+    "barely": (0.13, 1.15, 4),
+}
+
+
+def first_oval(o: dict) -> float:
+    """How far the exact shape's oval reaches while an area has no outline yet (_EXACT_FIT)."""
+    return _EXACT_FIT[o.get("box_size", "normal")][1]
+
+
 def box_geometry(o: dict) -> dict:
     """padding / pad_ratio / shrink / merge to use, from the [overlay] settings and box_size."""
+    if o.get("shape") == "exact":
+        share, _, scans = _EXACT_FIT[o.get("box_size", "normal")]
+        return {"padding": int(round(o["padding"] * share)), "pad_ratio": o["pad_ratio"] * share,
+                "shrink": 1.0, "merge": False, "scans": scans, "both_ways": 1.0 if scans else 0.0,
+                "unsure": (int(round(o["padding"] * 0.5)), o["pad_ratio"] * 0.5) if scans else (0, 0.0)}
     share, shrinks, merge_ok = _BOX_GEOMETRY[o.get("box_size", "normal")]
     shrink = shrinks[1] if o.get("shape") == "box" else shrinks[0]
     return {"padding": int(round(o["padding"] * share)), "pad_ratio": o["pad_ratio"] * share,
             "shrink": shrink, "merge": bool(o["merge"]) and merge_ok}
 
 
+def label_text_ok(text) -> bool:
+    """The "label" style's font only has plain (ASCII) characters."""
+    return isinstance(text, str) and bool(text.strip()) and re.fullmatch(r"[ -~]{1,24}", text) is not None
+
+
+def part_styles(value) -> dict:
+    """[overlay] part_styles with its names as they should be. ValueError if one isn't a part or a style."""
+    if not isinstance(value, dict):
+        raise ValueError('must be parts and their styles, like { breasts = "hearts" }')
+    out = {}
+    for part, style in value.items():
+        part, style = _norm(str(part)), _norm(str(style))
+        if part not in PARTS:
+            raise ValueError(f"has {part!r}; use {', '.join(PARTS)}")
+        if style not in STYLES or style == "spotlight":  # (that one hides the whole screen)
+            raise ValueError(f"has {style!r} for {part}; use one of {', '.join(s for s in STYLES if s != 'spotlight')}")
+        out[part] = style
+    return out
+
+
 def _check_look(cfg: dict) -> None:
     o = cfg["overlay"]
     for key, allowed in (("style", STYLES), ("intensity", INTENSITY), ("shape", SHAPES),
                          ("box_size", BOX_SIZES), ("body_model", BODY_MODELS),
-                         ("spotlight_motion", SPOTLIGHT_MOTIONS), ("face_censor", FACE_CENSOR)):
+                         ("spotlight_motion", SPOTLIGHT_MOTIONS), ("face_censor", FACE_CENSOR),
+                         ("edge", EDGES), ("caption", CAPTIONS), ("transition", TRANSITIONS)):
         o[key] = _norm(o[key])
         if o[key] not in allowed:
             raise SystemExit(f"config: {key} = {o[key]!r}; use one of {', '.join(allowed)}")
-    color = _norm(o["color"])
-    if color not in COLORS and not re.fullmatch(r"#[0-9a-f]{6}", color):
-        raise SystemExit(f"config: color = {o['color']!r}; use one of {', '.join(COLORS)} or #RRGGBB")
-    o["color"] = color
+    for key in ("color", "edge_color"):
+        color = _norm(o[key])
+        if color not in COLORS and not re.fullmatch(r"#[0-9a-f]{6}", color):
+            raise SystemExit(f"config: {key} = {o[key]!r}; use one of {', '.join(COLORS)} or #RRGGBB")
+        o[key] = color
+    for key, lo, hi in (("edge_width", 1, 40), ("fade_ms", 0, 1000), ("strict_delay_ms", 0, 1000),
+                        ("strict_small_ms", 0, 300)):
+        v = o[key]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            raise SystemExit(f"config: {key} = {v!r}; use a number from {lo} to {hi}")
+    if not label_text_ok(o["label_text"]):
+        raise SystemExit(f"config: label_text = {o['label_text']!r}; use 1 to 24 plain letters, digits and signs")
+    try:
+        o["part_styles"] = part_styles(o["part_styles"])
+    except ValueError as e:
+        raise SystemExit(f"config: part_styles {e}") from None
     p = o["pulse_period_s"]
     if isinstance(p, bool) or not isinstance(p, (int, float)) or not 0.2 <= p <= 600:
         raise SystemExit(f"config: pulse_period_s = {p!r}; use seconds from 0.2 to 600")
@@ -380,20 +577,66 @@ def _check_look(cfg: dict) -> None:
         raise SystemExit(f"config: spotlight_slip = {v!r}; use a share of the window from 0 to 0.5")
 
 
+def _check_types(cfg: dict) -> None:
+    """A number where a number belongs, and so on: a text there would only fail later, in the middle of
+    the detection."""
+    presets = {k: v for level in (STRICTNESS["strict"], SCAN["balanced"]) for k, v in level.items()}
+    known = presets | {(s, k): v for s, d in DEFAULTS.items() for k, v in d.items() if v is not None}
+    for (section, key), usual in known.items():
+        v = cfg[section][key]
+        if (section, key) in (("capture", "monitor"), ("nsfw", "gpu_device")):
+            good, want = isinstance(v, (int, str)) and not isinstance(v, bool), "a number or a word"
+        elif isinstance(usual, bool):
+            good, want = isinstance(v, bool), "true or false"
+        elif isinstance(usual, (int, float)):
+            good, want = isinstance(v, (int, float)) and not isinstance(v, bool), "a number"
+        elif isinstance(usual, list):
+            good, want = isinstance(v, list), 'a list, like ["one", "two"]'
+        elif isinstance(usual, dict):
+            good, want = isinstance(v, dict), "{ NAME = value }"
+        else:
+            good, want = isinstance(v, str), "a text in quotes"
+        if not good:
+            raise SystemExit(f"config: [{section}] {key} = {v!r}; use {want}")
+
+
 def load(path: Path = CONFIG_PATH) -> dict:
+    """The settings. SystemExit, saying what's wrong, if the file has a mistake in it."""
     data: dict = {}
     if path.exists():
         with path.open("rb") as f:
-            data = tomllib.load(f)
+            try:
+                data = tomllib.load(f)
+            except ValueError as e:  # not TOML, or not UTF-8
+                raise SystemExit(f"config: {path.name} has a typo: {e}") from None
+    for section in DEFAULTS:
+        if not isinstance(data.get(section, {}), dict):
+            raise SystemExit(f"config: {section} is the name of a section: write [{section}] above its settings")
     cfg = _merge(DEFAULTS, data)
     cfg["_explicit"] = {(s, k) for s, d in data.items() if isinstance(d, dict) for k in d}
     cfg["_path"] = path
     _apply_preset(cfg, STRICTNESS, "strictness")
     _apply_model(cfg)
     _apply_preset(cfg, _scan_presets(cfg), "scan")
+    _check_types(cfg)
     _check_look(cfg)
+    _check_parts(cfg)
     _check_escalate(cfg)
+    t = cfg["tease"]
+    for key, allowed in (("mood", TEASE_MOODS), ("pace", TEASE_PACES), ("show", TEASE_SHOW), ("punish", TEASE_PUNISH),
+                         ("uncover", TEASE_UNCOVER)):
+        t[key] = _norm(t[key])
+        if t[key] not in allowed:
+            raise SystemExit(f"config: [tease] {key} = {t[key]!r}; use one of {', '.join(allowed)}")
     return cfg
+
+
+def _check_parts(cfg: dict) -> None:
+    for key in ("never_censor", "always_censor"):
+        v = cfg["nsfw"][key]
+        if not isinstance(v, list) or not all(isinstance(x, str) and _norm(x) in PARTS for x in v):
+            raise SystemExit(f"config: [nsfw] {key} = {v!r}; use a list with any of {', '.join(PARTS)}")
+        cfg["nsfw"][key] = [_norm(x) for x in v]
 
 
 def _check_escalate(cfg: dict) -> None:
@@ -421,6 +664,12 @@ def set_model(cfg: dict, name: str) -> None:  # needs a restart of the monitors
 # --- changing settings while running (tray menu) -------------------------------------------------
 # The detection threads read these dicts on every loop, so changes apply on the next frame.
 
+def strict_on(cfg: dict) -> bool:
+    """Strict mode: switched on, or on by itself while a porn site / NSFW video is open (escalate.py)."""
+    return bool(cfg["overlay"].get("strict")
+                or cfg.get("_escalated") and cfg.get("escalate", {}).get("strict_mode"))
+
+
 def set_strictness(cfg: dict, name: str) -> None:
     cfg["nsfw"]["strictness"] = name
     _apply_preset(cfg, STRICTNESS, "strictness")
@@ -429,6 +678,18 @@ def set_strictness(cfg: dict, name: str) -> None:
 def set_scan(cfg: dict, name: str) -> None:  # needs a restart of the monitors (batch sizes)
     cfg["nsfw"]["scan"] = name
     _apply_preset(cfg, _scan_presets(cfg), "scan")
+
+
+STRICT_DELAYS = {20: "20 ms  -  shortest", 60: "60 ms  -  the sound keeps up exactly",
+                 150: "150 ms  -  for videos; what it finds a little later is covered from the start too",
+                 300: "300 ms  -  for videos, with more time to look",
+                 500: "Half a second  -  even more time to look",
+                 1000: "1 second  -  the best censoring, for watching only: clicks and typing show a second late"}
+
+
+def chosen(cfg: dict, section: str, key: str):
+    """What a choice in the menu stands at. Section "part_styles": that part's own style, or "same"."""
+    return cfg["overlay"]["part_styles"].get(key, "same") if section == "part_styles" else cfg[section].get(key)
 
 
 def set_look(cfg: dict, key: str, value: str) -> None:
@@ -443,7 +704,27 @@ def _toml_value(value) -> str:
         return str(value)
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(_toml_value(v) for v in value) + "]"
-    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_toml_value(str(k))} = {_toml_value(v)}" for k, v in value.items()) + "}"
+    return json.dumps(str(value), ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def write_file(path: Path, text: str) -> None:
+    """Write a file so that whoever reads it meanwhile, or a power cut, finds the old one or the new one,
+    never half of one."""
+    new = path.with_name(path.name + ".new")
+    with new.open("w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    for _ in range(50):
+        try:
+            os.replace(new, path)
+            return
+        except PermissionError:  # somebody is reading it just now
+            time.sleep(0.01)
+    path.write_text(text, encoding="utf-8")
+    new.unlink(missing_ok=True)
 
 
 # Called after every save_setting: fn(section, key, old value text or None, new value, source).
@@ -453,13 +734,13 @@ SAVE_HOOKS: list = []
 
 def save_setting(path: Path, section: str, key: str, value, source: str = "app") -> None:
     """Set `key = value` in [section] of config.toml, keeping everything else (comments too).
-    A value spread over several lines (a list) is replaced as a whole."""
+    A value spread over several lines (a list) is replaced as a whole. None: take the setting out."""
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     lines = text.splitlines()
-    line_new = f"{key} = {_toml_value(value)}"
+    line_new = None if value is None else f"{key} = {_toml_value(value)}"
     current, start, old = None, None, None
     for i, line in enumerate(lines):
-        header = re.match(r"\s*\[([^\]]+)\]\s*$", line)
+        header = re.match(r"\s*\[([^\]]+)\]\s*(#.*)?$", line)
         if header:
             current = header.group(1).strip()
             if current == section:
@@ -472,14 +753,16 @@ def save_setting(path: Path, section: str, key: str, value, source: str = "app")
                     end += 1  # a list over several lines: up to its closing bracket
             old = re.sub(r"\s+#.*$", "", " ".join(x.strip() for x in lines[i:end + 1]).split("=", 1)[1]).strip()
             comment = re.search(r"\s+#.*$", line) if end == i else None
-            lines[i:end + 1] = [line_new + (comment.group(0) if comment else "")]
+            lines[i:end + 1] = [line_new + (comment.group(0) if comment else "")] if line_new else []
             break
     else:
+        if line_new is None:
+            return
         if start is None:
             lines += ["", f"[{section}]", line_new]
         else:
             lines.insert(start + 1, line_new)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_file(path, "\n".join(lines) + "\n")
     for fn in SAVE_HOOKS:
         try:
             fn(section, key, old, value, source)
@@ -513,10 +796,38 @@ def threshold_for(n: dict, rows: int, label: str | None = None) -> float:
         k, need = 1, n["tile_min_score"]
     if label == CLOTHED_BUTT and n.get("clothed_butts"):
         need = min(need, float(n["clothed_butt_scores"][k]))
+    part = (n.get("part_scores") or {}).get(label)
+    if part:
+        need = float(part[min(k, len(part) - 1)])
     return need
 
 
 BELLIES = ("BELLY_EXPOSED", "BELLY_COVERED")
+
+
+def _labels_of(parts) -> set[str]:
+    return {label for p in parts or () for label in PARTS[p][1]}
+
+
+def part_on(cfg: dict, part: str) -> bool:
+    """Whether this part (PARTS) is being censored now."""
+    return bool(_labels_of([part]) & active_labels(cfg, False))
+
+
+def set_part(cfg: dict, part: str, on: bool) -> list[str]:
+    """Switch one part on or off, whatever the strictness level. The [nsfw] settings that changed."""
+    n = cfg["nsfw"]
+    old = {k: n[k] for k in ("never_censor", "always_censor", "show_belly")}
+    never, always = ([p for p in n[k] if p != part] for k in ("never_censor", "always_censor"))
+    if on and part == "belly":
+        n["show_belly"] = False
+    if on:
+        n["always_censor"], n["never_censor"] = always, never
+        if not part_on(cfg, part):  # not at this strictness level
+            n["always_censor"] = always + [part]
+    else:
+        n["never_censor"], n["always_censor"] = never + [part], always
+    return [k for k, v in old.items() if n[k] != v]
 
 
 def active_labels(cfg: dict, test_mode: bool | None = None) -> set[str]:
@@ -524,6 +835,8 @@ def active_labels(cfg: dict, test_mode: bool | None = None) -> set[str]:
     labels = set(n["labels"])
     if n.get("clothed_butts"):
         labels.add(CLOTHED_BUTT)
+    labels -= _labels_of(n.get("never_censor"))
+    labels |= _labels_of(n.get("always_censor"))
     if n["test_mode"] if test_mode is None else test_mode:
         labels |= set(n["test_labels"])
     if n.get("show_belly"):

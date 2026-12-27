@@ -5,14 +5,18 @@
 **On this page:** 
 - [Settings you'll most likely change (`config.toml`)](#settings-youll-most-likely-change-configtoml)
 - [Strictness and scan](#strictness-and-scan)
+- [Choosing what's censored](#choosing-whats-censored)
 - [Detection models](#detection-models)
+- [Precision: zoom check, confirmation, per-part scores](#precision-zoom-check-confirmation-per-part-scores)
 - [Detection settings: what was measured](#detection-settings-what-was-measured)
 
 ## Settings you'll most likely change (`config.toml`)
 
 - `[capture] monitor`: `"all"` (default) = every monitor, `0` = primary only, or a number from the
   startup list.
-- `[nsfw] labels`: what gets censored. All 18 labels:
+- `[nsfw] never_censor` / `always_censor`: switch single parts off or on (see [Choosing what's
+  censored](#choosing-whats-censored); easiest in the tray menu).
+- `[nsfw] labels`: the detector's own list of what gets censored. All 18 labels:
   `FEMALE_BREAST_EXPOSED`, `FEMALE_GENITALIA_EXPOSED`, `MALE_GENITALIA_EXPOSED`, `BUTTOCKS_EXPOSED`,
   `ANUS_EXPOSED`, `MALE_BREAST_EXPOSED`, `BELLY_EXPOSED`, `ARMPITS_EXPOSED`, `FEET_EXPOSED`,
   `FEMALE_BREAST_COVERED`, `FEMALE_GENITALIA_COVERED`, `BUTTOCKS_COVERED`, `ANUS_COVERED`,
@@ -37,6 +41,37 @@ tiles). Choices made in the tray menu are saved to `config.toml`.
 | 6 `max` | + bare belly, bare male chest | 0.20 / 0.30 / 0.40 | 16 px + 40% | yes | 1.2 s |
 Levels 5–6 also censor clothed people. That's what they're for, and it also means they'll censor
 ordinary videos.
+
+### Choosing what's censored
+
+Tray > **What to censor** has a tick for each part. A tick means it's being censored now; click it to
+switch that part off or on. It works at once and is remembered, whatever the strictness level, also while
+escalation raises it. Everything you haven't clicked follows the strictness level.
+
+| Tick | Name in `config.toml` / the API |
+|---|---|
+| Bare breasts | `breasts` |
+| Female genitals | `female_genitals` |
+| Male genitals | `male_genitals` |
+| Bare butts | `butts` |
+| Anus | `anus` |
+| Breasts in a bra, swimwear or clothes | `covered_breasts` |
+| Crotch in underwear or swimwear | `covered_genitals` |
+| Butts in clothes | `covered_butts` |
+| Bare belly | `belly` |
+| Bare male chest | `male_chest` |
+| Bare armpits | `armpits` |
+| Bare feet | `feet` |
+
+In the file, parts switched off are in `[nsfw] never_censor`, ones switched on at a level that doesn't
+include them in `always_censor` (a part in both is censored). The settings guard puts back an edit of
+the file that switches a part off; use the tray.
+
+- **The detector can mix up neighbours.** It sometimes takes genitals seen from behind for a butt, for
+  example. With one of the two switched off, such a mistake stays uncovered.
+- **A censor next to it can still reach over** a part that's switched off, at the bigger box sizes. Only the
+  belly is cut out (below).
+- Switching a part off takes effect once its censor's hold time is over (up to 1.2 s).
 
 ### Never censor the belly
 
@@ -101,7 +136,7 @@ should not. `test_images\clothed_butts\CREDITS.txt` lists each stock photo's sou
 
 | Model | What it is | Per changed frame | Small-image pass |
 |---|---|---|---|
-| **`hotscreen`** (default) | HotScreen real+anime, YOLO11 small at 640 px | 11 ms | 15–18 tiles, ~170 ms every 0.4 s |
+| **`hotscreen`** (default) | HotScreen real+anime, YOLO11 small at 640 px | ~4 ms | 15 tiles (more on wide screens), ~4 ms each, over and over |
 | `hotscreen-nano` | the same, nano | 8 ms | lighter |
 | `nudenet` | NudeNet 320n, the original | 22 ms (whole screen + 8 tiles) | 45 tiles, ~110 ms every 0.4 s |
 | `nudenet-640` | NudeNet 640m (`models\640m.onnx`) | slower | |
@@ -124,8 +159,12 @@ strict, clothed butts on):
 
 HotScreen takes one image at a time at 640x640, so it doesn't batch tiles like NudeNet. Its whole
 screen at 640 already sees about as much as NudeNet's 8 tiles, so with HotScreen the scan presets
-are: `fast` = whole screen only; `balanced` = + 8 tiles every 0.6 s; `thorough` = + 15–18 tiles
-every 0.4 s. Over a second of video that's ~0.38 s of GPU time against NudeNet's ~0.47 s.
+are: `fast` = whole screen only; `balanced` = + 8 tiles every 0.6 s (1.2 s on a monitor that never
+stops changing); `thorough` = + 15 tiles over and over while the screen changes (about 10 times a
+second at most; it used to be every 0.4 s). Tiles where something new just appeared are looked at
+straight away, in both modes that use them. In a small video window, running the pass over and over
+raised the parts covered from 91.2% to 94.5%, for more graphics-card use and ~1 ms slower reactions
+with four busy monitors.
 
 **Screen-shaped pass (NudeNet).** `[nsfw] wide_scan = true` (default) runs NudeNet's whole-screen
 pass at 416x256 instead of squeezing a 16:9 screen into a padded 320x320 square: the same GPU work,
@@ -134,6 +173,66 @@ still identical to stock NudeNet on the square scans (`tools\verify_detector.py`
 
 The models are in `models\hotscreen\` (downloaded from Hugging Face, with their licence and label
 list). If they're missing, the app says so and uses NudeNet.
+
+**Other models tried (December 2026).** HotScreen's small model is the largest HotScreen
+publishes. On the offline scoreboard below, NudeNet 640m caught fewer clothed butts on photos a
+person labelled (10 of 28 against HotScreen's 17), far fewer small images, and took about three
+times as long per scan; its boxes were a little tighter. EraX-NSFW (YOLO11 medium, Apache-2.0) has
+no classes for butts or clothed parts, so it can't replace HotScreen, and it called 6 of 46
+clothed test photos a sex act. Pakaho-q1's YOLO26s (v3, AGPL-3.0) is as fast as
+HotScreen but caught fewer exposed parts (520 against 596 of 823), on video under half of the male
+genitals; beside HotScreen it caught more clothed butts (106 against 91 of 140) and covered twice
+as many ordinary photos by mistake (EXPERIMENTS.md, Phase 5). None of them is used.
+
+## Precision: zoom check, confirmation, per-part scores
+
+**Zoom check** (`[nsfw] zoom_check = true`, `censor\zoom.py`). The whole-screen scan sees a
+1920-pixel-wide monitor squeezed into 640 pixels, so a small part of the picture is judged from a
+third of its detail. Every find is looked at again on a full-resolution crop around it (5x its
+size, so the model sees the body around it) and, unless it's a sure thing, on the same crop
+mirrored:
+
+- **Sure finds** (score 0.6 or more) are censored straight away, as fast as before; the zoomed
+  look only fits their box tighter. They're never dropped.
+- **Borderline finds**, from 60% of the usual score up, are kept only if the two zoomed views
+  agree: their average score must reach the usual score. So something just under the usual score
+  can be caught, and something over it that the sharper views don't back up is dropped.
+- **Boxes** are the zoomed views' boxes averaged: tighter, and steadier from scan to scan.
+- **More of the same part** that both zoomed views find (a second breast next to the first) is
+  added. A *different* part turning up only in the zoomed crop isn't: those were made up.
+- **Big finds** (at least 32 pixels across in their own scan's shrunk picture, 96 on a 1920-pixel
+  screen) that reach the usual score are never dropped either: the zoomed views can only add to
+  them. The crop loses the rest of the body around a big find, and dropping those lost real ones.
+
+Each zoomed look takes ~3.5 ms on an RTX 3060 (~9 ms before the scan's picture went to the card as
+bytes, see [How it works](how-it-works.md#reaction-time)); a scan always gets 6, and more (up to
+40) as long as nothing new on the screen is waiting to be scanned, and only when it found something.
+Finds that aren't censored yet are looked at first. A scan and its first 6 looks keep the graphics card
+together: other work (the small-content scan's tiles, the exact shape's outlines) waits for them, up to
+50 ms, instead of slipping into the gaps between the runs (each gap could otherwise hold the scan up by
+a whole MobileSAM run, ~60 ms); after those they take turns. A scan's sure finds are censored before its
+zoomed looks begin, and the others as soon as each is confirmed; these quick results only add new boxes,
+and boxes already censored keep their place until the fitted result, so they don't hop between the two. On the offline scoreboard (47 test images - 7 explicit screenshots, the rest clothed
+photos - each at 4 sizes and 2 positions on a 1920x1080 screen; exposed parts plus clothed butts,
+covered breasts and covered crotches):
+
+| | Parts caught | Small (140 px) | Exposed breasts | Exposed butts | Genitals | Stray censors | Box fit (IoU) |
+|---|---|---|---|---|---|---|---|
+| Without zoom check | 272 / 440 (62%) | 30 / 110 | 30 / 40 | 28 / 64 | 50 / 112 | 91 | 0.84 |
+| **With zoom check** | **325 / 440 (74%)** | **52 / 110** | **40 / 40** | **44 / 64** | **66 / 112** | **76** | **0.88** |
+| Same test today | 361 / 440 (82%) | 64 / 110 | 40 / 40 | 54 / 64 | 74 / 112 | 113 | 0.88 |
+
+**Confirmation** (`[nsfw] confirm_weak = true`). A weak new find (score under 0.6) is censored
+only once two scans in a row see it, so a one-frame mistake never flashes a censor. The second scan
+runs straight away; a find next to a censor that's already shown counts at once, so a censor never
+blinks off.
+
+**Per-part scores** (`[nsfw] part_scores`). By default one score applies to every body part (per
+scan: whole screen, tiles, small tiles). `part_scores = { BUTTOCKS_EXPOSED = [0.30, 0.45, 0.55] }`
+gives a part its own. `tools\tune_parts.py` suggests them from your own test images
+(`test_images\yours`, numbers only): per part, the highest score that still catches 95% of what's
+really there. It needs at least 10 examples of a part; clothed butts keep their own,
+person-labelled `clothed_butt_scores`.
 
 ## Detection settings: what was measured
 

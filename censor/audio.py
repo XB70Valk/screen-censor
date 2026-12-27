@@ -8,6 +8,9 @@ Apps are matched by process name, not process id: browsers play sound from a sep
 process, so muting the window's own process would do nothing. The catch: all of that browser's
 tabs go quiet, not just the censored one.
 
+Windows remembers a mute after the app is closed, and mutes it again the next time. So an app that
+was closed while muted is unmuted as soon as it's back.
+
 What's muted is written to logs\\muted.json, so if screen-censor is ended while something is
 muted, the next start unmutes it. Uses Windows Core Audio through pycaw.
 """
@@ -22,6 +25,7 @@ from .windows import AppLookup, normalize
 
 STATE_FILE = config.ROOT / "logs" / "muted.json"
 RELEASE_S = 1.0  # keep muted this long after the last censored area on the app went away
+OWED_S = 2.0     # how often to look whether an app that was closed while muted is back
 
 
 def _sessions(app: str):
@@ -44,6 +48,8 @@ class Muter:
     def __init__(self):
         self.lookup = AppLookup([])
         self.muted: dict[str, set[int]] = {}  # app -> pids of the sessions we muted
+        self.owed: set[str] = set()  # apps Windows will start muted, because of us
+        self._next_owed = 0.0
         self.last_seen: dict[str, float] = {}
         self.available = True
         try:
@@ -80,6 +86,10 @@ class Muter:
         for app in list(self.muted):
             if not enabled or now - self.last_seen.get(app, 0) > RELEASE_S:
                 self._unmute(app)
+        if self.owed and now >= self._next_owed:
+            self._next_owed = now + OWED_S
+            for app in self.owed - self.muted.keys():
+                self._unmute(app)
 
     def release_all(self) -> None:
         for app in list(self.muted):
@@ -104,20 +114,31 @@ class Muter:
 
     def _unmute(self, app: str) -> None:
         mine = self.muted.pop(app, set())
+        before = app in self.owed
+        self.owed.discard(app)
         try:
-            for s in _sessions(app):
-                if s.ProcessId in mine:
+            found = _sessions(app)
+            # one of the sessions we muted is gone: Windows gives its mute to the app's next one
+            closed = before or not mine <= {s.ProcessId for s in found}
+            for s in found:
+                if s.ProcessId in mine or closed:
                     s.SimpleAudioVolume.SetMute(0, None)
+            if closed and not found:
+                self.owed.add(app)
         except Exception as e:
             print(f"[audio] couldn't unmute {app}: {e}")
-        if mine:
+            self.owed.add(app)
+        if (mine or before) and app not in self.owed:
             print(f"[audio] unmuted {app}")
-        self._save()
+        if mine or before != (app in self.owed):
+            self._save()
 
     def _save(self) -> None:
         try:
             STATE_FILE.parent.mkdir(exist_ok=True)
-            STATE_FILE.write_text(json.dumps({a: sorted(p) for a, p in self.muted.items() if p}))
+            config.write_file(STATE_FILE, json.dumps({a: sorted(self.muted.get(a, ()))
+                                                      for a in self.muted.keys() | self.owed
+                                                      if self.muted.get(a) or a in self.owed}))
         except OSError:
             pass
 
@@ -129,4 +150,6 @@ class Muter:
             return
         for app, pids in left.items():
             self.muted[app] = set(pids)
+            if not pids:
+                self.owed.add(app)
             self._unmute(app)

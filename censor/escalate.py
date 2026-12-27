@@ -1,5 +1,6 @@
-"""Escalation: while a porn website or an NSFW video is open, raise strictness to the maximum, and
-log what happened (logs\\escalation.log, and the main log).
+"""Escalation: while a porn website or an NSFW video is open, raise strictness to the maximum
+([escalate] enabled), switch strict mode on ([escalate] strict_mode), or both, and log what happened
+(logs\\escalation.log, and the main log).
 
 What counts (checked every check_seconds in a background thread):
   * Websites: a browser window ([gpu_guard] browsers), open or minimized, whose title names a site
@@ -15,6 +16,8 @@ What counts (checked every check_seconds in a background thread):
     against the same lists and domains. At least text_min_matches matching lines (2) are needed,
     so one stray word in a headline doesn't count. Text in text_ignore_apps (editors,
     terminals - where this program's own lists and settings are) is blanked out first.
+
+A browser or player showing another title is noticed within QUICK_S, and checked then.
 
 Strictness goes back hold_minutes after the last one closed - exactly as it was, except for
 anything changed in between: changing strictness (tray or API) while it's raised changes what it
@@ -42,6 +45,8 @@ VIDEO_EXT = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm", ".flv", ".m4v", ".
 _DOMAIN = re.compile(r"(?<![a-z0-9-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?![a-z0-9-])")
 # everything a strictness level sets, and the level itself
 _LEVEL_KEYS = sorted({("nsfw", "strictness")} | {k for lv in config.STRICTNESS.values() for k in lv})
+
+QUICK_S = 0.2  # how often to look whether a browser's or player's title changed
 
 _domains: set | None = None
 
@@ -80,6 +85,12 @@ class Matcher:
                 if d in domains:
                     return d
         return None
+
+
+def titles(s: dict) -> set:
+    """What the browsers and media players have in their titles now (takes 0.4 ms)."""
+    apps = {normalize(a) for a in (*s["browsers"], *s["players"])}
+    return {(w["app"], w["title"]) for w in list_windows(minimized=True) if normalize(w["app"]) in apps}
 
 
 def scan(s: dict, matcher: Matcher, check_files: bool = True, allow: dict | None = None) -> list[dict]:
@@ -260,6 +271,7 @@ class Escalation(QObject):
         super().__init__()
         self.cfg = cfg
         self.active = False
+        self.raised = False       # active, and strictness is raised (not just strict mode)
         self.since = self.last_seen = 0.0
         self.current: dict = {}   # (kind, app, what) -> hit, open now
         self.snapshot: dict = {}  # level settings before raising (what they go back to)
@@ -294,9 +306,10 @@ class Escalation(QObject):
     def _run(self) -> None:
         while not self._stop.is_set():
             e = self.cfg["escalate"]
-            hits = None
-            if e["enabled"]:
+            hits = seen = None
+            if e["enabled"] or e.get("strict_mode"):
                 try:
+                    seen = titles(self.cfg["gpu_guard"])
                     hits = scan(self.cfg["gpu_guard"], self._matcher, bool(e.get("check_files", True)),
                                 self.cfg.get("allowlist"))
                 except Exception as ex:  # never let the watcher die
@@ -305,7 +318,13 @@ class Escalation(QObject):
             if e.get("check_text"):
                 hits = (hits or []) + list(self._text_hits)
             self._found.emit(hits)
-            self._stop.wait(max(0.5, float(e.get("check_seconds", 2))))
+            until = time.monotonic() + max(0.5, float(e.get("check_seconds", 2)))
+            while time.monotonic() < until and not self._stop.wait(QUICK_S):
+                try:
+                    if seen is not None and titles(self.cfg["gpu_guard"]) != seen:
+                        break
+                except Exception:
+                    break
 
     # --- on the UI thread ---------------------------------------------------------------------
     def _take(self) -> dict:
@@ -336,13 +355,18 @@ class Escalation(QObject):
                 log(f"gone: NSFW text in {h['app']}" if h["kind"] == "text" else
                     f"closed: {h['app']} - \"{h['what']}\"")
         if self.current and not found and self.active:
-            log(f"nothing NSFW open any more; strictness goes back to "
-                f"{self.snapshot[('nsfw', 'strictness')]} in {e['hold_minutes']} min if it stays that way")
+            back = f"strictness goes back to {self.snapshot[('nsfw', 'strictness')]}" if self.raised else "strict mode ends"
+            log(f"nothing NSFW open any more; {back} in {e['hold_minutes']} min if it stays that way")
         self.current = found
+        # (which of the two switches a hit counts for)
+        raising = any(e.get("check_text") if h["kind"] == "text" else e["enabled"] for h in hits)
+        if self.active and (raising and not self.raised
+                            or self.raised and not (e["enabled"] or e.get("check_text"))):
+            self._end("escalation switched off" if self.raised else "strictness is raised too now")
         if found:
             self.last_seen = now
             if not self.active:
-                self._start()
+                self._start(raising)
                 return
         if not self.active:
             return
@@ -350,17 +374,24 @@ class Escalation(QObject):
         if not found and now - self.last_seen >= float(e["hold_minutes"]) * 60:
             self._end(f"nothing NSFW open for {e['hold_minutes']} min")
 
-    def _start(self) -> None:
-        level = self.cfg["escalate"]["level"]
-        self.snapshot = self._take()
-        before = self.snapshot[("nsfw", "strictness")]
-        self._raise()
+    def _start(self, raising: bool) -> None:
+        self.raised = raising
+        if self.raised:
+            level = self.cfg["escalate"]["level"]
+            self.snapshot = self._take()
+            before = self.snapshot[("nsfw", "strictness")]
+            self._raise()
+            log(f"strictness {before} -> {level}" if before != level else
+                f"strictness already {level}; kept there while it's open")
         self.active, self.since = True, time.time()
-        log(f"strictness {before} -> {level}" if before != level else
-            f"strictness already {level}; kept there while it's open")
+        self.cfg["_escalated"] = True  # (config.strict_on)
+        if self.cfg["escalate"].get("strict_mode"):
+            log("strict mode is on while it's open")
         self.changed.emit()
 
     def _keep_raised(self) -> None:
+        if not self.raised:
+            return
         level = self.cfg["escalate"]["level"]
         now_level = self.cfg["nsfw"]["strictness"]
         if now_level == level:
@@ -379,10 +410,12 @@ class Escalation(QObject):
         for k, v in self.snapshot.items():
             if self.cfg[k[0]].get(k[1]) == self.applied.get(k):  # untouched since: put back
                 self.cfg[k[0]][k[1]] = copy.deepcopy(v)
-        self.active = False
+        self.snapshot = {}
+        self.active = self.cfg["_escalated"] = False
         secs = time.time() - self.since
         took = f"{secs:.0f} s" if secs < 90 else f"{secs / 60:.0f} min"
-        log(f"{reason}: strictness back to {self.cfg['nsfw']['strictness']} (raised for {took})")
+        log(f"{reason}: " + (f"strictness back to {self.cfg['nsfw']['strictness']} (raised for {took})" if self.raised
+                             else f"back to normal after {took}"))
         self.changed.emit()
 
     def status(self) -> dict:
@@ -392,6 +425,7 @@ class Escalation(QObject):
             back_in = max(0, int(self.last_seen + float(e["hold_minutes"]) * 60 - time.time()))
         return {"enabled": bool(e["enabled"]), "check_text": bool(e.get("check_text")),
                 "text_ocr_on": self._text.device, "active": self.active, "level": e["level"],
+                "strict_mode": self.active and bool(e.get("strict_mode")),
                 "since": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.since)) if self.active else None,
                 "goes_back_to": self.snapshot.get(("nsfw", "strictness")) if self.active else None,
                 "goes_back_in_seconds": back_in,

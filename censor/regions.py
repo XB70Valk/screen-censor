@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 import time
 
+import numpy as np
+
 Rect = tuple[int, int, int, int]  # x, y, w, h
 
 
@@ -60,6 +62,25 @@ def merge_touching(rects: list[Rect]) -> list[Rect]:
     return [tuple(b) for b in boxes]
 
 
+# An older box goes as soon as new ones of the same part cover this share of it. Less, and it may be
+# showing something the new scan missed (one of two breasts): it stays for hold_ms.
+REPLACED = 0.6
+UNSURE_S = 0.12  # RegionHold.unsure: a scan of a busy screen comes every 67 ms
+UNSEEN_S = 0.25  # unseen: and not sooner than this after the first empty scan (strict mode does 60 a second)
+_AT = (np.arange(8) + 0.5) / 8
+
+
+def _covered(box, by: list) -> float:
+    """How much of box the boxes in by cover together (on 8 x 8 points of it)."""
+    if not by:
+        return 0.0
+    b = np.array(by, float)
+    x, y = box[0] + _AT * box[2], box[1] + _AT * box[3]
+    across = (x >= b[:, :1]) & (x < b[:, :1] + b[:, 2:3])
+    down = (y >= b[:, 1:2]) & (y < b[:, 1:2] + b[:, 3:4])
+    return float((down[:, :, None] & across[:, None, :]).any(0).mean())
+
+
 class RegionHold:
     """Keeps each box alive for hold_ms after it was last seen.
 
@@ -79,42 +100,98 @@ class RegionHold:
         # jittering a little smaller) glides there with this time constant. So what's drawn is
         # never smaller than the box, and doesn't hop or wobble when scans correct it.
         self.smooth_s = smooth_s
-        # [x, y, w, h, expires_at, vx, vy, drawn edges [x0, y0, x1, y1, t] or None]  (v in px/s)
+        # A box that isn't certain right now is drawn with this padding (px, share of its size) on top: the picture
+        # under it was replaced, or no scan has found it again for UNSURE_S. The small box sizes use it: tight on what
+        # was just found, roomy for the moment around a cut or a missed scan.
+        self.unsure = (0, 0.0)
+        # [x, y, w, h, expires_at, vx, vy, drawn edges [x0, y0, x1, y1, t] or None,
+        #  [gx, gy] where the censor's mosaic grid starts: moved with the picture,
+        #  when what it covered was replaced by another picture, or None, what was found there or None,
+        #  how many complete scans in a row saw nothing there, when the first of them did]  (v in px/s)
         self._items: list[list] = []
 
     def update(self, rects: list[Rect], now: float, width: int, height: int,
-               velocities: list[tuple[float, float]] | None = None) -> list[Rect]:
+               velocities: list[tuple[float, float]] | None = None, add_only: bool = False,
+               kinds: list[str] | None = None) -> list[Rect]:
         """rects: this detection's boxes (unpadded); velocities: how fast each is moving, if
-        known. A box that matches a held one replaces it (keeping its speed if none is given)."""
+        known. A box that matches a held one replaces it (keeping its speed if none is given).
+        add_only: a quick first result (the zoom check's sure finds, before their boxes are
+        fitted): new boxes are added, but a held box it matches only stays alive - its place is
+        left to the full result, so it doesn't hop between the quick box and the fitted one.
+        kinds: what each box is, for a full result: then an older box of the same kind these cover
+        most of (REPLACED) goes at once. Without that, every differently sized box of a part that
+        moves stayed up for hold_ms: 16 boxes on video where a fresh look finds 3."""
+        met, new = set(), []
         for k, raw in enumerate(rects):
             r = pad_and_clip(raw, self.padding, width, height, self.pad_ratio, self.shrink)
             if r is None:
                 continue
             v = velocities[k] if velocities else None
+            kind = kinds[k] if kinds else None
+            new.append((r, kind))
             for item in self._items:
                 if _iou(item, r) > 0.3:
+                    if add_only:
+                        item[4], item[9] = max(item[4], now + self.hold), None
+                        break
                     item[:4] = r
-                    item[4] = now + self.hold
+                    item[4], item[9] = now + self.hold, None
+                    item[10], item[11] = kind or item[10], 0
+                    met.add(id(item))
                     if v is not None:
                         item[5:7] = v
                     break
             else:
-                self._items.append([*r, now + self.hold, *(v or (0.0, 0.0)), None])
+                self._items.append([*r, now + self.hold, *(v or (0.0, 0.0)), None, [0.0, 0.0], None, kind, 0, 0.0])
+                met.add(id(self._items[-1]))
         self._items = [i for i in self._items if i[4] > now]
+        if kinds and not add_only:
+            self._items = [i for i in self._items if id(i) in met or i[10] is None
+                           or _covered(i, [r for r, kind in new if kind == i[10]]) < REPLACED]
         regions = [tuple(i[:4]) for i in self._items]
         return merge_touching(regions) if self.merge else regions
 
-    def move(self, motion_of, dt: float, width: int, height: int) -> None:
+    def let_go(self, unchecked) -> None:
+        """Drop the boxes whose picture was replaced by another one (move's gone), now that a scan
+        of the new picture found nothing there. unchecked(rect, since): not fully scanned yet."""
+        self._items = [i for i in self._items if i[9] is None or unchecked(tuple(i[:4]), i[9])]
+
+    def unseen(self, scans: int, at: float, seen, unchecked) -> None:
+        """A complete scan of the picture taken at `at` is in. A box goes once `scans` of them in a row had nothing
+        there: seen(rect) counts anything, also what's too unsure to censor. unchecked(rect, since): not
+        fully scanned since then (small content)."""
+        for item in self._items:
+            if seen(tuple(item[:4])):
+                item[11] = 0
+            else:
+                item[11] += 1
+                if item[11] == 1:
+                    item[12] = at
+        self._items = [i for i in self._items if i[11] < scans or at - i[12] < UNSEEN_S or unchecked(tuple(i[:4]), i[12])]
+
+    def mark(self, rects: list[Rect], since: float) -> None:
+        """These were found on a frame whose picture there has been replaced since (see let_go)."""
+        for item in self._items:
+            if any(_iou(item, r) > 0.3 for r in rects):
+                item[9] = since
+
+    def move(self, motion_of, dt: float, width: int, height: int, gone=None, now: float = 0.0) -> None:
         """Move every held box along with the picture. motion_of(rect) -> (dx, dy, zoom) or None
-        (unknown: the box stays put and its remembered speed fades)."""
+        (unknown: the box stays put and its remembered speed fades). gone(rect): whether there's
+        another picture there now; the box stays all the same, until let_go."""
         from .tracking import move
         for item in self._items:
             m = motion_of(tuple(item[:4]))
             if m is None:
+                if gone is not None and item[9] is None and gone(tuple(item[:4])):
+                    item[9] = now
                 item[5], item[6] = item[5] * 0.5, item[6] * 0.5
                 continue
             moved = move(tuple(item[:4]), *m, width, height)
             still = moved == tuple(item[:4])  # below the noise threshold: not really moving
+            if moved and not still:
+                item[8][0] += m[0]
+                item[8][1] += m[1]
             if moved:
                 d = item[7]
                 if d is not None:  # what's drawn moves with the picture too
@@ -135,8 +212,12 @@ class RegionHold:
         screen, so fast motion can't slip out of it."""
         boxes = []
         now = time.perf_counter()
+        px, share = self.unsure
         for item in self._items:
-            x, y, w, h, _, vx, vy = item[:7]
+            x, y, w, h, until, vx, vy = item[:7]
+            if share and (item[9] is not None or now - (until - self.hold) > UNSURE_S):
+                gx, gy = px + w * share, px + h * share
+                x, y, w, h = x - gx, y - gy, w + 2 * gx, h + 2 * gy
             ox, oy = vx * lead, vy * lead
             x0, y0 = max(0, int(x + min(0.0, ox))), max(0, int(y + min(0.0, oy)))
             x1 = min(width, int(x + w + max(0.0, ox) + 0.999))
@@ -158,6 +239,37 @@ class RegionHold:
             if x1 > x0 and y1 > y0:
                 boxes.append((x0, y0, x1 - x0, y1 - y0))
         return (merge_touching(boxes) if self.merge else boxes), boxes
+
+    def _over(self, rect: Rect):
+        """The held box overlapping rect most, or None."""
+        best, most = None, 0
+        for item in self._items:
+            iw = min(rect[0] + rect[2], item[0] + item[2]) - max(rect[0], item[0])
+            ih = min(rect[1] + rect[3], item[1] + item[3]) - max(rect[1], item[1])
+            if iw > 0 and ih > 0 and iw * ih > most:
+                best, most = item, iw * ih
+        return best
+
+    def kind(self, rect: Rect) -> str | None:
+        """What was found in the held box most like rect."""
+        best = max(self._items, key=lambda i: _iou(i, rect), default=None)
+        return best[10] if best else None
+
+    def kinds(self) -> set:
+        """What was found in all the held boxes."""
+        return {i[10] for i in self._items if i[10] is not None}
+
+    def ahead(self, rect: Rect, lead: float) -> tuple[float, float]:
+        """How far the held box overlapping rect most moves in lead seconds (0, 0 if none)."""
+        best = self._over(rect)
+        return (best[5] * lead, best[6] * lead) if best else (0.0, 0.0)
+
+    def grid(self, rect: Rect) -> tuple[float, float]:
+        """Where the mosaic grid of the censor over rect starts (effects._grid): that of the held
+        box overlapping it most, which moves with the picture, so the mosaic slides with what it
+        hides instead of shimmering over it."""
+        best = self._over(rect)
+        return tuple(best[8]) if best else (0.0, 0.0)
 
     def active(self) -> bool:
         return bool(self._items)

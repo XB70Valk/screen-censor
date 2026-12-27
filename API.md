@@ -1,6 +1,6 @@
 # screen-censor control API
 
-screen-censor has a small HTTP + JSON API, so **any program can control it**: change any of its 77
+screen-censor has a small HTTP + JSON API, so **any program can control it**: change any of its 107
 settings, lock the user's tray menu while it's in charge, schedule changes for later, and read what
 the censor is doing. Use it to build a controller, a timer, an accountability tool, or to tie the
 censor into another app. Everything here is also discoverable at run time with `GET /options`.
@@ -65,7 +65,7 @@ like `min_score` in the same request override the level.
   "gpu_guard": {"active": false, "gpu_percent": 12, "own_gpu_percent": 3, "forced": null,
                 "available": true, "blocked_windows": 0,
                 "network_block": {"installed": false, "blocked": false, "domains": 0, "at": "", "error": null}},
-  "escalation": {"enabled": true, "check_text": true, "text_ocr_on": "GPU", "active": false, "level": "max",
+  "escalation": {"enabled": true, "check_text": true, "text_ocr_on": "GPU", "active": false, "level": "max", "strict_mode": false,
                  "since": null, "goes_back_to": null, "goes_back_in_seconds": null, "open": []},
   "monitors": [{"number": 1, "width": 2560, "height": 1440, "left": 0, "top": 0, "primary": true}]
 }
@@ -95,7 +95,7 @@ fail-safe that hands control back if your program crashes:
 
 `POST /settings` accepts any of these, in any combination. "Restarts monitors" means detection
 restarts on its own for about a second; everything else applies at once. `style` is one of
-`pixelate`, `blur`, `frosted`, `black`, `white`, `solid`, `label`, `static`, `stripes`, `checker`, `veil`, `blinds`, `mesh`, `pulse`, `spotlight`. The detector `labels` are listed by `GET /options`.
+`pixelate`, `blur`, `frosted`, `black`, `white`, `solid`, `label`, `static`, `stripes`, `checker`, `hexagons`, `dots`, `thermal`, `glitch`, `hearts`, `ascii`, `oil`, `curtain`, `veil`, `blinds`, `mesh`, `pulse`, `heartbeat`, `lace`, `peek`, `spotlight`, `almost`, `tiles`, `searchlight`, `tide`, `steam`, `shy`, `puzzle`, `smoke`, `shatter`, `hologram`. The detector `labels` are listed by `GET /options`.
 
 ### Control and state
 
@@ -116,6 +116,8 @@ restarts on its own for about a second; everything else applies at once. `style`
 | `strictness` | `minimal`, `low`, `normal`, `strict`, `very_strict`, `max` | at once | How readily and how much to censor; `max` includes lingerie, swimwear, bare belly. |
 | `clothed_butts` | boolean | at once | Also censor clothed butts (jeans, leggings, shorts...) at any strictness. |
 | `clothed_butt_scores` | 3 numbers 0-1 | at once | Scores a clothed butt needs: whole screen, tiles, small tiles. |
+| `never_censor` | list of parts | at once | Parts never censored, whatever the strictness level (see `parts` in `GET /options`). |
+| `always_censor` | list of parts | at once | Parts always censored, whatever the strictness level. |
 | `show_belly` | boolean | at once | Never censor the belly (cut out of the shapes around it; detections stay covered). |
 | `labels` | list of labels | at once | Exactly which detector labels are censored (overrides the strictness level's list). |
 | `min_score` | number 0-1 | at once | Score needed on the whole-screen scan (lower = censors more). |
@@ -130,29 +132,55 @@ restarts on its own for about a second; everything else applies at once. `style`
 | `wide_scan` | boolean | restarts monitors | NudeNet only: scan the screen in its own shape instead of a padded square. |
 | `use_gpu` | boolean | restarts monitors | Run detection on the graphics card (DirectML). |
 | `gpu_device` | "auto" or a graphics card number | restarts monitors | Which graphics card (`auto` = the one with the most memory). |
+| `keep_gpu_ready` | boolean | at once | Keep the graphics card's clock up between scans: reacts faster after a quiet spell, uses more power. |
 | `threads` | integer 1-64 | restarts monitors | CPU threads for detection when it runs on the CPU. |
 
 ### Look: how it's censored
 
 | Setting | Accepts | Applies | What it does |
 |---|---|---|---|
-| `style` | `pixelate`, `blur`, `frosted`, `black`, `white`, `solid`, `label`, `static`, `stripes`, `checker`, `veil`, `blinds`, `mesh`, `pulse`, `spotlight` | at once | How censored areas look (hiding styles and tease styles). |
+| `style` | `pixelate`, `blur`, `frosted`, `black`, `white`, `solid`, `label`, `static`, `stripes`, `checker`, `hexagons`, `dots`, `thermal`, `glitch`, `hearts`, `ascii`, `oil`, `curtain`, `veil`, `blinds`, `mesh`, `pulse`, `heartbeat`, `lace`, `peek`, `spotlight`, `almost`, `tiles`, `searchlight`, `tide`, `steam`, `shy`, `puzzle`, `smoke`, `shatter`, `hologram` | at once | How censored areas look (hiding styles and tease styles). |
 | `intensity` | `lightest`, `light`, `medium`, `heavy`, `max` | at once | How heavy the style is; for tease styles, how much shows through. |
-| `color` | `black`, `white`, `grey`, `pink`, `red`, `blue`, `purple`, `yellow`, `#RRGGBB` | at once | Colour for solid / label / stripes / checker, or any `#RRGGBB`. |
+| `color` | `black`, `white`, `grey`, `pink`, `red`, `blue`, `purple`, `yellow`, `#RRGGBB` | at once | Colour for solid / label / patterns / blinds / mesh / lace, or any `#RRGGBB`. |
 | `strength` | integer >= 0 | at once | Smallest pixel block, in px. |
-| `shape` | `rounded`, `box`, `body` | at once | `rounded` (curve that fully covers each area), `box`, or `body` (follows the person). |
-| `box_size` | `normal`, `smaller`, `snug`, `tight`, `barely` | at once | How far past the detection the censor reaches, `normal` down to `barely`. |
-| `body_model` | `person`, `object`, `skin` | at once | What the `body` shape follows: `person` outline, `object` outline, or `skin` colour. |
+| `shape` | `rounded`, `box`, `body`, `exact` | at once | `rounded` (curve that fully covers each area), `box`, `body` (follows the person) or `exact` (just the part's own outline). |
+| `box_size` | `normal`, `smaller`, `snug`, `tight`, `barely` | at once | How far past the detection the censor reaches, `normal` down to `barely`. With the exact shape: how much room the outline gets. |
+| `body_model` | `person`, `object`, `part`, `skin` | at once | What the `body` shape follows: `person` outline, `object` outline, or `skin` colour. |
+| `gpu_drawing` | boolean | at once | Draw the censor on the graphics card (much faster); off = on the processor. |
+| `strict` | boolean | at once | Strict mode: show a slightly delayed copy of the screen, and only pictures that have been checked. Needs `gpu_drawing`. |
+| `strict_delay_ms` | integer 0-1000 | at once | Strict mode: how far behind the real screen the copy is, in ms (at least; checking can take longer). From 100 on, what's found later is also put on the pictures still waiting. |
+| `strict_small_ms` | integer 0-300 | at once | Strict mode: how long new content may wait for the scan for small parts, in ms (0 = don't wait). |
+| `edge` | `none`, `soft`, `line`, `glow`, `beat` | at once | What's drawn around each censor (always outside it). Needs `gpu_drawing`. |
+| `edge_width` | integer 1-40 | at once | How wide the edge is, in px. |
+| `edge_color` | `black`, `white`, `grey`, `pink`, `red`, `blue`, `purple`, `yellow`, `#RRGGBB` | at once | Colour of a line or glow edge, or any `#RRGGBB`. |
+| `fade_ms` | integer 0-1000 | at once | How long a shape that changes or goes takes to fade out under the new one (0 = at once). Needs `gpu_drawing`. |
+| `caption` | `off`, `own`, `teasing`, `strict` | at once | Words on the censors: `own` = `label_text`, `teasing` / `strict` = changing lines. Needs `gpu_drawing`, but for the `label` style. |
+| `label_text` | string of 1 to 24 plain characters | at once | What the `label` style and `caption` `own` say. |
+| `part_styles` | parts and their styles | at once | Another style for some parts: `{"breasts": "hexagons", "covered_butts": "black"}` (any style but `spotlight`; parts as in `never_censor`; `{}` = none). |
+| `transition` | `soft`, `zip`, `slam`, `grow`, `burn`, `surprise` | at once | How a censor comes and goes: `soft` (fades, by `fade_ms`), `zip`, `slam`, `grow`, `burn` or `surprise`. Everything is covered from the first moment. Needs `gpu_drawing`. |
+| `jelly` | boolean | at once | It wobbles and stretches when what's under it moves fast. Needs `gpu_drawing`. |
+| `beat_sync` | boolean | at once | It swells and lights up with the sound that's playing. Needs `gpu_drawing`. |
+| `damage` | boolean | at once | Clicking on it breaks a piece off, which grows back in 8 s; never more than the intensity's share for tease styles. Not while escalated. Needs `gpu_drawing`. |
+| `tease` | boolean | at once | The teasing director: censors that play with you (docs/teasing.md). |
+| `tease_mood` | `gentle`, `playful`, `cruel` | at once | How it treats you: `gentle`, `playful` or `cruel`. |
+| `tease_pace` | `slow`, `normal`, `fast` | at once | How long its build-ups and dares take. |
+| `tease_show` | `nothing`, `little`, `more`, `lots`, `most` | at once | How much a treat may let through: `nothing` (hearts), `little` (up to a fifth), `more` (up to nearly half), `lots` (up to 60%) or `most` (up to three quarters). |
+| `tease_punish` | `never`, `sometimes`, `often` | at once | Punishments when caught, after a no and at random: `never`, `sometimes` or `often`. They only ever hide more. Wiping the steam too much is a workout, but for `never`. |
+| `tease_surprises` | boolean | at once | A wheel, offers, red light, double or nothing, small gifts. |
+| `tease_words` | boolean | at once | It talks, on the censors. Needs `gpu_drawing`, but for the `label` style. |
+| `tease_mouse` | boolean | at once | Reaching for a censor with the mouse gets you caught, and wiping the steam too much gets you a workout. |
+| `tease_scene` | boolean | at once | Lighter than your own intensity while the scene is calm, heavier when it gets intense, with a remark every time. |
+| `tease_uncover` | `never`, `sometimes`, `often` | at once | How often one censored part, picked at random, is left completely bare for a few seconds: `never`, `sometimes` or `often`. |
 | `body_refresh_ms` | integer 100-10000 | at once | How often the outline model looks again while the picture changes. |
 | `padding` | integer >= 0 | at once | Extra pixels around each detection. |
 | `pad_ratio` | number 0-1 | at once | Plus this share of the detection's size, on each side. |
 | `merge` | boolean | at once | Join censored areas that touch into one block. |
 | `hold_ms` | integer >= 0 | at once | Keep an area censored this long after the detector last saw it. |
 | `face_censor` | `off`, `same`, `blur`, `pixelate`, `black`, `eye_bar`, `emoji` | at once | Hide faces too while something NSFW is censored on that monitor. |
-| `pulse_period_s` | number 0.2-600 | at once | Pulse style: seconds for one fade from hidden to see-through and back. |
-| `pulse_peak` | number or null 0-1 | at once | Pulse style: most visible point (`null` = the intensity's share). |
-| `pulse_floor` | number 0-1 | at once | Pulse style: least visible point. |
-| `pulse_level` | number or null 0-1 | at once | Pulse style: hold at this visibility (`null` = fade again). |
+| `pulse_period_s` | number 0.2-600 | at once | Pulse style: seconds for one fade from hidden to see-through and back (a heartbeat takes 0.4 x this). |
+| `pulse_peak` | number or null 0-1 | at once | Pulse / heartbeat style: most visible point (`null` = the intensity's share). |
+| `pulse_floor` | number 0-1 | at once | Pulse / heartbeat style: least visible point. |
+| `pulse_level` | number or null 0-1 | at once | Pulse / heartbeat style: hold at this visibility (`null` = fade again). |
 | `spotlight_motion` | `track`, `orbit` | at once | Spotlight style: `track` (rests on uncensored body parts) or `orbit`. |
 | `spotlight_slip` | number 0.0-0.5 | at once | Spotlight style: how far its window slips into what's censored (share of its radius). |
 
@@ -189,6 +217,7 @@ restarts on its own for about a second; everything else applies at once. `style`
 | `escalate_level` | `minimal`, `low`, `normal`, `strict`, `very_strict`, `max` | at once | The strictness it raises to. |
 | `escalate_hold_minutes` | number 0-1440 | at once | How long it stays raised after the last one closed. |
 | `escalate_check_files` | boolean | at once | Also look at the video files media players have open. |
+| `escalate_strict_mode` | boolean | at once | Strict mode by itself while a porn site or NSFW video is open (also without `escalate_enabled`). Needs `gpu_drawing`. |
 | `escalate_check_seconds` | number 0.5-60.0 | at once | How often windows and players are checked. |
 | `escalate_text_seconds` | number 1.0-600.0 | at once | How often the screen's text is read for escalation. |
 | `escalate_text_min_matches` | integer 1-100 | at once | Matching lines of text needed at once. |
@@ -198,6 +227,7 @@ restarts on its own for about a second; everything else applies at once. `style`
 | Setting | Accepts | Applies | What it does |
 |---|---|---|---|
 | `mute_audio` | boolean | at once | Mute an app while something in its window is censored. |
+| `delay_sound` | boolean | at once | Strict mode: play all sound later too, so it stays with the picture. |
 
 ### Gaming mode (GPU guard)
 

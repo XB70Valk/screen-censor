@@ -3,7 +3,7 @@
     .venv\\Scripts\\pythonw -m censor   in the background, no window (what the shortcuts do)
     .venv\\Scripts\\python -m censor    with a console showing what it's doing
 
-Control it from the tray icon (red dot). In the background, output goes to logs\\censor.log.
+Control it from the tray icon: click the red dot for the control panel (panel.py), right-click it for the menu. In the background, output goes to logs\\censor.log.
 """
 from __future__ import annotations
 
@@ -14,12 +14,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import api, audio, background, config, fileguard, netblock, presence, report, shield, tamper, watchdog
+from . import api, audio, background, config, fileguard, netblock, panel, presence, report, shield, sound_delay, tamper, tease, watchdog
 from .capture import list_monitors, pick_monitors
 from .escalate import Escalation
 from .guard import Guard
@@ -86,10 +87,12 @@ def main() -> int:
 
     if not background.claim_single_instance():
         print("screen-censor is already running; this copy exits")
+        if background.ask_for_panel():
+            return 0
         tray = QSystemTrayIcon(make_tray_icon(), app)
         tray.show()
         tray.showMessage("screen-censor is already running",
-                         "Look for the red dot in the tray (under the ^ arrow).",
+                         "Click the red dot in the tray (under the ^ arrow).",
                          QSystemTrayIcon.MessageIcon.Information, 4000)
         QTimer.singleShot(4500, app.quit)
         app.exec()
@@ -118,7 +121,7 @@ def main() -> int:
     def on_saved(section, key, old, value, source) -> None:
         if source != "app":
             return
-        file_guard.own_write()
+        file_guard.own_write(section, key)
         shown = "(hidden)" if (section, key) == ("api", "token") else f"{old} -> {config._toml_value(value)}"
         tamper.log(f"setting changed in the app: [{section}] {key} {shown}")
 
@@ -159,6 +162,8 @@ def main() -> int:
             elif not overlay.set_capture_excluded(True):
                 print("WARNING: overlay is visible to capture; censor boxes may flicker.")
             worker = DetectWorker(cfg, mon, index)
+            worker.card_window = overlay.add_card_window(mon, not args.visible_to_capture)
+            worker.on_card = worker.card_window is not None  # ([overlay] gpu_drawing can still say no)
             worker.why = args.why
             worker.paused = state["paused"] or state["guard_active"]
             worker.test_mode = state["test_mode"]
@@ -170,7 +175,7 @@ def main() -> int:
             w.start()
         show_blocks(state["blocks"])  # gaming mode may already be blocking windows
         if "shield" in state:  # screenshots / recordings: the new overlays too
-            state["shield"].hwnds = [int(o.winId()) for o in state["overlays"]]
+            state["shield"].hwnds = [h for o in state["overlays"] for h in o.hwnds()]
             if state["shield"].visible:
                 set_capture_visible(True)
 
@@ -277,6 +282,10 @@ def main() -> int:
     def set_butts(on: bool) -> None:
         cfg["nsfw"]["clothed_butts"] = on  # read by the detection threads on every frame
         config.save_setting(Path(args.config), "nsfw", "clothed_butts", on)
+        if on and "covered_butts" in cfg["nsfw"]["never_censor"]:  # switched off under What to censor
+            for key in config.set_part(cfg, "covered_butts", True):
+                config.save_setting(Path(args.config), "nsfw", key, cfg["nsfw"][key])
+        sync_choices()
         print(f"Clothed butts: {'censored' if on else 'not censored'}")
 
     butts.toggled.connect(set_butts)
@@ -285,9 +294,43 @@ def main() -> int:
     def set_belly(on: bool) -> None:
         cfg["nsfw"]["show_belly"] = on  # read by the detection threads on every frame
         config.save_setting(Path(args.config), "nsfw", "show_belly", on)
+        sync_choices()
         print(f"Belly: {'never censored' if on else 'censored when the strictness level says so'}")
 
     belly.toggled.connect(set_belly)
+
+    gpu_ready = QAction("Keep the graphics card ready (reacts faster, uses more power)", menu, checkable=True,
+                        checked=bool(cfg["nsfw"]["keep_gpu_ready"]))
+
+    def set_gpu_ready(on: bool) -> None:
+        cfg["nsfw"]["keep_gpu_ready"] = on  # read by the detection threads on every frame
+        config.save_setting(Path(args.config), "nsfw", "keep_gpu_ready", on)
+
+    gpu_ready.toggled.connect(set_gpu_ready)
+    gpu_drawing = QAction("Draw the censor on the graphics card (faster)", menu, checkable=True,
+                          checked=bool(cfg["overlay"]["gpu_drawing"]))
+
+    def set_gpu_drawing(on: bool) -> None:
+        cfg["overlay"]["gpu_drawing"] = on  # read by the detection threads on every frame
+        config.save_setting(Path(args.config), "overlay", "gpu_drawing", on)
+
+    gpu_drawing.toggled.connect(set_gpu_drawing)
+    strict_toggle = QAction("Strict mode (show only checked pictures)", menu, checkable=True,
+                            checked=bool(cfg["overlay"]["strict"]))
+
+    def set_strict(on: bool) -> None:
+        cfg["overlay"]["strict"] = on  # read by the detection threads on every frame
+        config.save_setting(Path(args.config), "overlay", "strict", on)
+
+    strict_toggle.toggled.connect(set_strict)
+    sound_toggle = QAction("Delay sound with strict mode", menu, checkable=True,
+                           checked=bool(cfg["audio"]["delay_with_strict"]))
+
+    def set_sound(on: bool) -> None:
+        cfg["audio"]["delay_with_strict"] = on  # read by sound_tick
+        config.save_setting(Path(args.config), "audio", "delay_with_strict", on)
+
+    sound_toggle.toggled.connect(set_sound)
     escalate_toggle = QAction("Max strictness while porn sites / videos are open", menu, checkable=True,
                               checked=bool(cfg["escalate"]["enabled"]))
 
@@ -297,6 +340,13 @@ def main() -> int:
         print(f"Escalation on porn sites / videos: {'on' if on else 'off'}")
 
     escalate_toggle.toggled.connect(set_escalate)
+    auto_strict = QAction("Strict mode while porn sites / videos are open", menu, checkable=True, checked=bool(cfg["escalate"]["strict_mode"]))
+
+    def set_auto_strict(on: bool) -> None:
+        cfg["escalate"]["strict_mode"] = on  # read by the detection threads on every frame
+        config.save_setting(Path(args.config), "escalate", "strict_mode", on)
+
+    auto_strict.toggled.connect(set_auto_strict)
     text_toggle = QAction("Max strictness while NSFW words are on screen", menu, checkable=True,
                           checked=bool(cfg["escalate"]["check_text"]))
 
@@ -401,20 +451,28 @@ def main() -> int:
     def sync_choices() -> None:
         """Tick whatever is actually in effect (the API may have changed it)."""
         for (section, key), acts in choice_actions.items():
-            current = cfg[section].get(key)
+            current = config.chosen(cfg, section, key)
             for value, act in acts.items():
                 act.setChecked(value == current)
+        for part, act in part_actions.items():
+            act.setChecked(config.part_on(cfg, part))
+        for act, on in toggles():
+            if act.isChecked() != bool(on):
+                act.blockSignals(True)  # only the tick: it's in effect already
+                act.setChecked(bool(on))
+                act.blockSignals(False)
 
     def pick_strictness(name: str) -> None:
         config.set_strictness(cfg, name)
         save("nsfw", "strictness", name)
         print(f"Strictness: {name}")
         update_tooltip()
+        sync_choices()  # the level decides which parts are censored
 
     def pick_look(key: str, value: str) -> None:
         config.set_look(cfg, key, value)
         save("overlay", key, value)
-        print(f"{key.capitalize()}: {value}")
+        print(f"{key.replace('_', ' ').capitalize()}: {value}")
         update_tooltip()
 
     def pick_model(name: str) -> None:
@@ -430,6 +488,20 @@ def main() -> int:
         print(f"Scan: {name}")
         update_tooltip()
         restart_monitors("scan changed")  # batch sizes change, so the detection threads restart
+
+    def pick_screens(value) -> None:
+        cfg["capture"]["monitor"] = value
+        save("capture", "monitor", value)
+        print(f"Screens to scan: {screen_names.get(value, value)}")
+        restart_monitors("screens to scan changed")  # one detection thread per watched monitor
+
+    # "all", 0 (the primary) or a monitor number, as [capture] monitor in config.toml
+    screen_names = {"all": "All screens", 0: "Primary screen only"}
+    for i, m in enumerate(list_monitors()[1:], start=1):
+        screen_names[i] = (f"Only monitor {i}  ({m['width']}x{m['height']}"
+                           f"{', primary' if m.get('is_primary') else ''})")
+    if cfg["capture"]["monitor"] not in screen_names:  # a monitor that isn't plugged in now
+        screen_names[cfg["capture"]["monitor"]] = f"Only monitor {cfg['capture']['monitor']}  (not connected)"
 
     levels = {k: f"{i}  {k.replace('_', ' ').capitalize()}  -  {config.STRICTNESS_INFO[k]}"
               for i, k in enumerate(config.STRICTNESS, start=1)}
@@ -454,15 +526,111 @@ def main() -> int:
         choice_menu("Intensity", {k: k.capitalize() for k in config.INTENSITY},
                     cfg["overlay"]["intensity"], lambda v: pick_look("intensity", v),
                     ("overlay", "intensity")),
-        choice_menu("Colour (solid, label, stripes, checker)", colors, cfg["overlay"]["color"],
+        choice_menu("Colour (solid, label, patterns, lace)", colors, cfg["overlay"]["color"],
                     lambda v: pick_look("color", v), ("overlay", "color")),
+        choice_menu("Strict mode delay", {cfg["overlay"]["strict_delay_ms"]: f"{cfg['overlay']['strict_delay_ms']} ms",
+                                          **config.STRICT_DELAYS}, cfg["overlay"]["strict_delay_ms"],
+                    lambda v: pick_look("strict_delay_ms", v), ("overlay", "strict_delay_ms")),
+        choice_menu("Edge around the censor", config.EDGES, cfg["overlay"]["edge"],
+                    lambda v: pick_look("edge", v), ("overlay", "edge")),
+        choice_menu("Edge colour", {**{k: k.capitalize() for k in config.COLORS},
+                                    cfg["overlay"]["edge_color"]: cfg["overlay"]["edge_color"].capitalize()},
+                    cfg["overlay"]["edge_color"], lambda v: pick_look("edge_color", v), ("overlay", "edge_color")),
+        choice_menu("Words on the censor", config.CAPTIONS, cfg["overlay"]["caption"],
+                    lambda v: pick_look("caption", v), ("overlay", "caption")),
         choice_menu("Detector", config.available_models(), cfg["nsfw"]["model_name"], pick_model,
                     ("nsfw", "model_name")),
         choice_menu("Scan", {"fast": "Fast  -  least GPU, misses big & tiny",
                              "balanced": "Balanced  -  big + down to ~90 px",
                              "thorough": "Thorough  -  down to ~70 px, most GPU"},
                     cfg["nsfw"]["scan"], pick_scan, ("nsfw", "scan")),
+        choice_menu("Screens to scan", screen_names, cfg["capture"]["monitor"], pick_screens,
+                    ("capture", "monitor")),
     ]
+
+    # What to censor: a tick per part, showing what's really censored now
+    parts_menu = QMenu("What to censor", menu)
+    part_actions = {}
+
+    def pick_part(part: str, on: bool) -> None:
+        for key in config.set_part(cfg, part, on):  # read by the detection threads on every frame
+            save("nsfw", key, cfg["nsfw"][key])
+        print(f"{config.PARTS[part][0]}: {'censored' if on else 'not censored'}")
+        sync_choices()
+
+    for part, (text, _) in config.PARTS.items():
+        part_actions[part] = act = QAction(text, parts_menu, checkable=True, checked=config.part_on(cfg, part))
+        act.triggered.connect(lambda on, p=part: pick_part(p, on))
+        parts_menu.addAction(act)
+    submenus.insert(1, parts_menu)
+
+    # More life in the censors (lively.py), and a style of their own for some parts
+    lively_menu, own_menu = QMenu("More life in the censors", menu), QMenu("A style for each part", menu)
+    lively_menu.addMenu(choice_menu("How they come and go", config.TRANSITIONS, cfg["overlay"]["transition"],
+                                    lambda v: pick_look("transition", v), ("overlay", "transition")))
+    lively = {}
+    for key, text in (("jelly", "Wobble like jelly when it moves fast"), ("beat_sync", "Pulse with the sound that's playing"),
+                      ("damage", "Click to chip pieces off (they grow back)")):
+        lively[key] = act = QAction(text, lively_menu, checkable=True, checked=bool(cfg["overlay"][key]))
+        act.toggled.connect(lambda on, k=key: pick_look(k, on))
+        lively_menu.addAction(act)
+
+    def pick_own(part: str, style: str) -> None:
+        own = {p: s for p, s in cfg["overlay"]["part_styles"].items() if p != part}
+        pick_look("part_styles", own if style == "same" else {**own, part: style})
+
+    own_names = {"same": "Same as the rest", **{k: v for k, v in config.STYLES.items() if k != "spotlight"}}  # (that hides the screen)
+    for part, (text, _) in config.PARTS.items():
+        own_menu.addMenu(choice_menu(text, own_names, config.chosen(cfg, "part_styles", part), lambda v, p=part: pick_own(p, v),
+                                     ("part_styles", part)))
+    submenus[4:4] = [own_menu, lively_menu]
+
+    # The teasing director (tease.py): censors that play with you
+    teaser = tease.of(cfg)
+    tease_menu = QMenu("Teasing", menu)
+    tease_toggle = QAction("Tease me", tease_menu, checkable=True, checked=bool(cfg["tease"]["enabled"]))
+    tease_words = QAction("With words", tease_menu, checkable=True, checked=bool(cfg["tease"]["words"]))
+    tease_mouse = QAction("Watch the mouse (don't touch!)", tease_menu, checkable=True,
+                          checked=bool(cfg["tease"]["follow_mouse"]))
+    tease_surprises = QAction("Surprises (wheel, offers, red light, double or nothing)", tease_menu, checkable=True,
+                              checked=bool(cfg["tease"]["surprises"]))
+    tease_scene = QAction("Follow the scene (calm: lighter, intense: heavier)", tease_menu, checkable=True,
+                          checked=bool(cfg["tease"]["follow_scene"]))
+    tease_ask, tease_spin = QAction("Ask nicely", tease_menu), QAction("Spin the wheel", tease_menu)
+    tease_score, tease_row = QAction("", tease_menu), QAction("", tease_menu)
+    tease_score.setEnabled(False)
+    tease_row.setEnabled(False)
+
+    def pick_tease(key: str, value) -> None:
+        cfg["tease"][key] = value  # read by the detection threads on every frame
+        save("tease", key, value)
+        print(f"Teasing {key.replace('_', ' ')}: {value}")
+
+    def show_score() -> None:
+        s = teaser.status()
+        for act in (tease_ask, tease_spin):
+            act.setEnabled(s["enabled"] and not control.locked)
+        tease_score.setText(f"Level {s['level']}  -  {s['treats']} treats ({s['jackpots']} jackpots), {s['denials']} noes, "
+                            f"caught {s['caught']}x, punished {s['punished']}x" if s["enabled"] else "Off")
+        perks = [{"pass": "a free pass", "short": "a short dare", "luck": "good luck"}[p] for p in s["perks"]]
+        tease_row.setText(f"Dares kept in a row: {s['streak']} (best {s['best_streak']})  -  you have: {', '.join(perks) or 'nothing'}")
+        tease_row.setVisible(s["enabled"])
+
+    for act, key in ((tease_toggle, "enabled"), (tease_surprises, "surprises"), (tease_words, "words"),
+                     (tease_mouse, "follow_mouse"), (tease_scene, "follow_scene")):
+        act.toggled.connect(lambda on, k=key: pick_tease(k, on))
+    for act, say in ((tease_ask, teaser.ask), (tease_spin, teaser.spin)):
+        act.triggered.connect(lambda _=False, say=say: tray.showMessage("screen-censor", say(),
+                                                                       QSystemTrayIcon.MessageIcon.NoIcon, 3000))
+    tease_menu.addActions([tease_toggle, tease_ask, tease_spin, tease_score, tease_row])
+    tease_menu.addSeparator()
+    for title, key, names in (("Mood", "mood", config.TEASE_MOODS), ("Pace", "pace", config.TEASE_PACES),
+                              ("A treat shows", "show", config.TEASE_SHOW), ("Punishments", "punish", config.TEASE_PUNISH),
+                              ("Leave a part bare", "uncover", config.TEASE_UNCOVER)):
+        tease_menu.addMenu(choice_menu(title, names, cfg["tease"][key], lambda v, k=key: pick_tease(k, v), ("tease", key)))
+    tease_menu.addActions([tease_scene, tease_surprises, tease_words, tease_mouse])
+    tease_menu.aboutToShow.connect(show_score)
+    submenus.insert(4, tease_menu)
 
     # Shown at the top while a program controls screen-censor through the API.
     lock_header = QAction("", menu)
@@ -498,8 +666,8 @@ def main() -> int:
     guard_toggle = QAction("GPU guard (gaming mode)", menu, checkable=True,
                            checked=bool(cfg["gpu_guard"]["enabled"]))
 
-    for item in (lock_header, guard_header, pause, test, butts, belly, escalate_toggle, text_toggle, captures_toggle, mute_toggle, guard_toggle,
-                 dog_toggle, None,
+    for item in (lock_header, guard_header, pause, test, butts, belly, strict_toggle, sound_toggle, gpu_drawing, gpu_ready, escalate_toggle, text_toggle,
+                 auto_strict, captures_toggle, mute_toggle, guard_toggle, dog_toggle, None,
                  *submenus, None,
                  settings, restart_action, report_action, log_action, startup, None, quit_action):
         if item is None:
@@ -509,10 +677,23 @@ def main() -> int:
         else:
             menu.addAction(item)
     # Everything the user could change; all locked while the API is in control.
-    user_controls = [pause, test, butts, belly, escalate_toggle, text_toggle, captures_toggle, mute_toggle, guard_toggle, dog_toggle, settings,
+    user_controls = [pause, test, butts, belly, strict_toggle, sound_toggle, gpu_drawing, gpu_ready, escalate_toggle, text_toggle, auto_strict, captures_toggle, mute_toggle, guard_toggle, dog_toggle, settings,
                      restart_action,
                      startup, quit_action,
                      *[m.menuAction() for m in submenus]]
+
+    def toggles() -> tuple:
+        """The menu's switches, and whether what each is for is on: the API, or another switch, may have changed it."""
+        return ((butts, cfg["nsfw"]["clothed_butts"]), (belly, cfg["nsfw"]["show_belly"]),
+                (gpu_ready, cfg["nsfw"]["keep_gpu_ready"]), (gpu_drawing, cfg["overlay"]["gpu_drawing"]),
+                (strict_toggle, cfg["overlay"]["strict"]), (sound_toggle, cfg["audio"]["delay_with_strict"]),
+                (dog_toggle, cfg["watchdog"]["enabled"]), (guard_toggle, cfg["gpu_guard"]["enabled"]),
+                (escalate_toggle, cfg["escalate"]["enabled"]), (text_toggle, cfg["escalate"]["check_text"]),
+                (auto_strict, cfg["escalate"]["strict_mode"]), (captures_toggle, cfg["capture"]["censor_captures"]),
+                (tease_toggle, cfg["tease"]["enabled"]), (tease_words, cfg["tease"]["words"]),
+                (tease_surprises, cfg["tease"]["surprises"]), (tease_mouse, cfg["tease"]["follow_mouse"]),
+                (tease_scene, cfg["tease"]["follow_scene"]), *((act, cfg["overlay"][key]) for key, act in lively.items()),
+                (mute_toggle, cfg["audio"]["mute_censored"]))
 
     def refresh_lock() -> None:
         locked = control.locked
@@ -526,21 +707,45 @@ def main() -> int:
         if locked:
             lock_header.setText(f"\U0001F512 Controlled by {control.controller} (API) - settings locked")
         sync_choices()
-        for act, on in ((butts, cfg["nsfw"]["clothed_butts"]), (belly, cfg["nsfw"]["show_belly"]),
-                        (dog_toggle, cfg["watchdog"]["enabled"]),
-                        (escalate_toggle, cfg["escalate"]["enabled"]),
-                        (text_toggle, cfg["escalate"]["check_text"]),
-                        (captures_toggle, cfg["capture"]["censor_captures"]),
-                        (mute_toggle, cfg["audio"]["mute_censored"])):
-            if act.isChecked() != bool(on):  # the API may have changed it
-                act.blockSignals(True)
-                act.setChecked(bool(on))
-                act.blockSignals(False)
         update_tooltip()
         if locked:
             tray.setToolTip(f"\U0001F512 controlled by {control.controller}  |  " + tray.toolTip())
 
-    tray.setContextMenu(menu)
+    # --- the control panel (panel.py), and a short menu with the long one inside it
+    def open_panel() -> None:
+        if "panel" not in state:  # made when it's first wanted
+            state["panel"] = panel.Panel(SimpleNamespace(
+                cfg=cfg, choices=choice_actions, parts=part_actions, state=state, teaser=teaser, monitors=list_monitors()[1:],
+                workers=lambda: state["workers"], escalation=escalation.status,
+                controller=lambda: control.controller if control.locked else None,
+                actions={"pause": pause, "test": test, "butts": butts, "belly": belly, "strict": strict_toggle, "sound": sound_toggle,
+                         "gpu_drawing": gpu_drawing, "gpu_ready": gpu_ready, "escalate": escalate_toggle, "text": text_toggle,
+                         "auto_strict": auto_strict, "captures": captures_toggle, "mute": mute_toggle, "guard": guard_toggle,
+                         "dog": dog_toggle, "startup": startup, "settings": settings, "restart": restart_action, "report": report_action,
+                         "log": log_action, "quit": quit_action, "tease": tease_toggle, "tease_words": tease_words,
+                         "tease_mouse": tease_mouse, "tease_surprises": tease_surprises,
+                         "tease_scene": tease_scene, **lively}), make_tray_icon())
+        state["panel"].open()
+
+    quick = QMenu()
+    menu.setTitle("All settings")
+    open_action = QAction("Open the control panel", quick)
+    open_action.triggered.connect(open_panel)
+    quick.setDefaultAction(open_action)
+    quick.addActions([lock_header, guard_header, open_action])
+    quick.addSeparator()
+    quick.addAction(pause)
+    quick.addMenu(tease_menu)
+    quick.addMenu(menu)
+    quick.addSeparator()
+    quick.addActions([restart_action, quit_action])
+    panel.dress_menu(quick)
+    clicks = (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick)
+    tray.activated.connect(lambda how: open_panel() if how in clicks else None)
+    asked, ask_timer = background.panel_requests(), QTimer()  # the app was started again: show the panel instead
+    ask_timer.timeout.connect(lambda: open_panel() if asked() else None)
+    ask_timer.start(200)
+    tray.setContextMenu(quick)
     update_tooltip()
     tray.show()
 
@@ -660,7 +865,7 @@ def main() -> int:
 
     def mute_tick() -> None:
         on = bool(cfg["audio"]["mute_censored"])
-        if on or muter.muted:
+        if on or muter.muted or muter.owed:
             shown = [(w.monitor, list(w.shown)) for w in state["workers"]] if on else []
             muter.update(muter.apps_under(shown) if on else set(), on)
 
@@ -668,6 +873,22 @@ def main() -> int:
     mute_timer.timeout.connect(mute_tick)
     mute_timer.start(250)
     app.aboutToQuit.connect(muter.release_all)
+
+    # Strict mode: sound is delayed as well (sound_delay.py), while any screen shows its delayed copy.
+    delayed_sound = sound_delay.OnAThread(sound_delay.Helper(background.LOG_DIR / "sound_delay.json"))
+    strict_at = [-1e9]  # when one last did: short breaks (a screenshot, say) don't switch the sound
+
+    def sound_tick() -> None:
+        now = time.monotonic()
+        if any(w.strict_on for w in state["workers"]):
+            strict_at[0] = now
+        on = config.strict_on(cfg) and cfg["audio"]["delay_with_strict"] and now - strict_at[0] < 5
+        delayed_sound.want(cfg["overlay"]["strict_delay_ms"] / 1000 if on else None)
+
+    sound_timer = QTimer()
+    sound_timer.timeout.connect(sound_tick)
+    sound_timer.start(250)
+    app.aboutToQuit.connect(delayed_sound.stop)
 
     dog_timer = QTimer()  # keep the watchdog running (it restarts us; we restart it)
     dog_timer.timeout.connect(keep_watchdog)
@@ -688,7 +909,7 @@ def main() -> int:
     app.aboutToQuit.connect(escalation.stop)
     # screenshots / recordings show the censor (shield.py)
     capture_shield = shield.Shield(cfg, set_capture_visible)
-    capture_shield.hwnds = [int(o.winId()) for o in state["overlays"]]
+    capture_shield.hwnds = [h for o in state["overlays"] for h in o.hwnds()]
     state["shield"] = capture_shield
     capture_shield.start()
     app.aboutToQuit.connect(capture_shield.stop)

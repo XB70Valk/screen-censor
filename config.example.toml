@@ -3,7 +3,8 @@
 
 [capture]
 # 0 = your primary monitor, "all" = every monitor, or a number from the
-# monitor list the app prints at startup.
+# monitor list the app prints at startup (also tray > Screens to scan). Screens not
+# scanned aren't censored. Saves GPU, but the chosen screen only reacts ~1-3 ms sooner.
 monitor = "all"
 # Most times per second a CHANGING monitor is re-checked. Unchanged monitors
 # skip detection, so this mostly costs GPU while video or games are moving.
@@ -44,6 +45,12 @@ enabled = true
 # To see what triggered a box, start with:  .venv\Scripts\python -m censor --why
 strictness = "strict"
 
+# Switch single parts off or on, whatever the strictness level (easiest in the tray > What to censor).
+# Names: breasts, female_genitals, male_genitals, butts, anus, covered_breasts, covered_genitals,
+# covered_butts, belly, male_chest, armpits, feet. A part in both lists is censored.
+never_censor = []
+always_censor = []
+
 # Also censor clothed butts - jeans, leggings, shorts, short skirts, cycling shorts - at any
 # strictness level (also in the tray menu, and the API's "clothed_butts").
 clothed_butts = true
@@ -60,9 +67,12 @@ show_belly = true
 # clothed_butt_scores = [0.25, 0.40, 0.45]
 
 # How hard to look. With HotScreen (the default detector):
-#   "fast"     - whole screen at 640 px every frame (~11 ms); no small-image pass.
-#   "balanced" - + a pass over 8 tiles for small images every 0.6 s.
-#   "thorough" - + a pass over 18 tiles every 0.4 s. Caught a test photo down to 90 px tall.
+#   "fast"     - whole screen at 640 px every frame (~4 ms); no small-image pass.
+#   "balanced" - + a pass over 8 tiles for small images every 0.6 s, and at once where something
+#                new appears.
+#   "thorough" - the same with 15 tiles, over and over (about 10 times a second on a changing
+#                screen; one pass takes ~60 ms of the graphics card). Caught a test photo down to
+#                90 px tall.
 # With NudeNet: "fast" = 8 tiles; "balanced" = whole screen + 8 tiles, plus 28 small tiles
 # every 0.6 s (down to 90 px); "thorough" = 45 small tiles every 0.4 s (down to ~70 px).
 scan = "balanced"
@@ -75,7 +85,20 @@ scan = "balanced"
 #           "BUTTOCKS_EXPOSED", "ANUS_EXPOSED"]   # full list in docs/detection.md
 # tile_rows = [0, 2]      # scales every frame: 0 = whole screen, N = N rows of tiles
 # fine_rows = 5           # tiny-content pass (0 = off)
-# fine_interval_ms = 400
+# fine_interval_ms = 400  # at least this long from one pass to the next (twice that on video)
+
+# Precision. Every find is looked at again on a sharp, full-resolution crop around it, straight
+# and mirrored: borderline finds are kept only if both views agree (also finds a little below the
+# usual score, so small things are caught more often), and every box is fitted tighter. Sure finds
+# are censored at once, as before. On the offline test set: 85% caught instead of 77% (small
+# images 67% instead of 45%), fewer stray censors, tighter boxes.
+zoom_check = true
+# A weak new find (score under 0.6) is censored only when two scans in a row see it, so a
+# one-frame mistake never flashes a censor. Finds next to a censor already shown count at once.
+confirm_weak = true
+# Per body part scores instead of one for all: label = [whole screen, tiles, small tiles].
+# tools/tune_parts.py suggests values from your own test images (test_images/yours).
+# part_scores = { BUTTOCKS_EXPOSED = [0.30, 0.45, 0.55] }
 
 # Detector (also in the tray > Detector):
 #   "hotscreen"      - HotScreen real+anime YOLO11 small: best on every test (clothed butts,
@@ -94,6 +117,11 @@ use_gpu = true
 # "auto" = the card with the most video memory, or a number from:
 #   .venv\Scripts\python -m censor.gpu
 gpu_device = "auto"
+# Keep the graphics card's clock up while screens are watched (also in the tray). A card with nothing
+# to do slows down, and the first scan after a quiet spell then took 10-50 ms instead of ~4. Costs
+# about 26 W on an RTX 3060; stops while paused, in gaming mode, and 10 minutes after you last
+# touched the PC.
+keep_gpu_ready = true
 # CPU threads for the detector (used when use_gpu = false or on fallback).
 threads = 4
 
@@ -131,12 +159,23 @@ sites = ["YouTube"]
 # How censored areas look (also in the tray menu, switches instantly):
 #   "pixelate", "blur", "frosted" (milky glass), "black" (black bar), "white",
 #   "solid" (a colour), "label" ("CENSORED" on a colour), "static" (TV noise),
-#   "stripes" (hazard stripes), "checker" (checkerboard)
+#   "stripes" (hazard stripes), "checker" (checkerboard), "hexagons" (honeycomb mosaic),
+#   "dots" (like a printed photo), "thermal" (heat camera), "glitch" (blocks that jump about),
+#   "hearts" (a pattern of hearts), "ascii" (letters and signs in the picture's colours), "oil" (big
+#   brush strokes), "curtain" (red velvet that sways; teasing's treats open it)
 # Tease styles - the picture partly shows through:
 #   "veil" (see-through haze), "blinds" (peek through gaps between bars),
 #   "mesh" (a net of little windows), "pulse" (fades between hidden and almost visible),
+#   "heartbeat" (shows a little with every beat), "lace" (little heart-shaped windows),
+#   "peek" (pixelated, with a small window under the mouse; stare too long and it closes),
 #   "spotlight" (the whole monitor blurred but one window that keeps moving around what's
 #   censored, just missing it, and now and then rests on a face)
+# These need gpu_drawing (without it they're a plain mosaic):
+#   "almost" (slowly clears up, snaps shut just before), "tiles" (little shutters flip open and shut),
+#   "searchlight" (a strip of light sweeps over), "tide" (clears from the edges, never the middle),
+#   "steam" (wipe it with the mouse, it fogs over again), "shy" (covers up when the mouse comes near),
+#   "puzzle" (all there, but in shuffled pieces), "smoke" (drifts, and swirls out of the mouse's way),
+#   "shatter" (shards that each show another bit of it), "hologram" (blue scan lines that flicker)
 # Hide faces too while something NSFW is censored on that monitor (also tray > Hide faces):
 #   "off", "same" (same style as the rest), "blur", "pixelate", "black",
 #   "eye_bar" (black bar through the eyes, tilted with the head), "emoji" (a smiley over the face)
@@ -153,7 +192,8 @@ style = "pixelate"
 # "rounded" = a smooth curve around each area that always covers all of it (neighbouring
 # areas melt into one body-shaped outline); "box" = plain rectangles; "body" = like rounded, but
 # only the person inside it is covered (plus an oval inside each detection), so background like
-# sea or sky stays visible - at box sizes normal / smaller. Also in the tray.
+# sea or sky stays visible - at box sizes normal / smaller; "exact" = only the censored part
+# itself, following its own outline (MobileSAM, models\segment), no oval around it. Also in the tray.
 shape = "body"
 # What the "body" shape follows (also tray > Body shape follows):
 #   "person" - U2-Net person outline, clothes included (default)
@@ -162,23 +202,67 @@ shape = "body"
 body_model = "person"
 # How often (ms) the outline model looks again while the picture under a censored area changes.
 body_refresh_ms = 300
+# Draw the censor on the graphics card: several times faster, and moving censors follow their picture
+# more closely. false = on the processor (also used by itself if the card can't). Also in the tray.
+gpu_drawing = true
+# Strict mode: instead of drawing over the live screen, show a copy of it that's slightly delayed, and
+# only pictures that have been checked, with the censor already on them. So what the detector finds is
+# never seen uncovered, not even for a moment. (What it misses still is.) The mouse pointer isn't
+# delayed; everything else reacts this much later, games too. Needs gpu_drawing. Also in the tray.
+strict = false
+# How far behind the real screen (ms, 0-1000), at least: checking can take longer. From 100 on, what's
+# found on later pictures is followed back onto the ones that still wait, and censors have their exact
+# shape from their first picture. 20 for everyday use, 150-300 for videos, 1000 = the most it can do,
+# for watching only: clicks and typing show up a second later.
+strict_delay_ms = 20
+# How long new content (a new page, a scene change) may wait for the scan for small parts (ms, 0-300;
+# 0 = don't wait for it).
+strict_small_ms = 120
+# Around each censor: "none", "soft" (the censor fades out around it), "line", "glow", "beat" (a glow
+# with a heartbeat). Always outside it, so it never shows more. How wide in px (1-40), and the
+# colour of the line / glow (as color below). These three, fade_ms, caption (but for the "label"
+# style) and the "peek" window need gpu_drawing. Edge and its colour are also in the tray.
+edge = "none"
+edge_width = 6
+edge_color = "white"
+# When a shape changes or goes, the old one fades out under the new one over this long (ms), instead of
+# jumping. The new one is there at once. 0 = no fading.
+fade_ms = 120
+# How a censor comes and goes (also tray > More life in the censors): "soft" (fades, by fade_ms), "zip", "slam",
+# "grow", "burn", or "surprise" (another one every time). All of it is covered from the first moment, over black.
+transition = "soft"
+# It wobbles and stretches when what's under it moves fast; it swells and lights up with the sound that's playing;
+# clicking on it breaks a piece off, which grows back in 8 s (never more than the intensity's share for tease styles,
+# and what's under it gets the click too). These and the transitions need gpu_drawing.
+jelly = false
+beat_sync = false
+damage = false
+# A style of its own for some parts (also tray > A style for each part), any of the styles above but "spotlight":
+# part_styles = {breasts = "hexagons", covered_butts = "black"}   (the names as in never_censor)
+part_styles = {}
+# Words on the censors (also tray > Words on the censor): "off", "own" (your label_text), "teasing"
+# (lines that tease you), "strict" (telling you off). The last two change every 5 seconds.
+caption = "off"
+# What the "label" style and caption "own" say: 1 to 24 plain letters, digits and signs.
+label_text = "CENSORED"
 # How far the censor reaches past what the detector found (also in the tray > Box size):
 #   "normal"  - the strictness level's padding (big, merged blocks at strict and up)
 #   "smaller" - half that padding
 #   "snug"    - exactly what was detected, no padding, boxes not merged
 #   "tight"   - a bit inside what was detected
 #   "barely"  - just about hides it: edges / corners of what was found can show
+# With shape = "exact": how much room the outline gets, and how big the first oval is (docs/look.md > Exact shape).
 box_size = "barely"
 # How heavy pixelate / blur / frosted / patterns are: "lightest", "light", "medium", "heavy",
 # "max" (lightest = finest blocks, light keeps rough shapes; max leaves nothing recognisable).
 # For the tease styles it's how much shows through: lightest = nearly all, max = barely.
 # For the spotlight it's how blurred the rest of the screen is.
 intensity = "medium"
-# For solid / label / stripes / checker: black, white, grey, pink, red, blue, purple,
+# For solid / label / stripes / checker / hearts / blinds / mesh / lace: black, white, grey, pink, red, blue, purple,
 # yellow, or any "#RRGGBB"
 color = "pink"
 strength = 16        # smallest pixel block in px, even on tiny boxes
-# Pulse style (also controllable through the API):
+# Pulse and heartbeat styles (also controllable through the API; a heartbeat takes 0.4 x the period):
 pulse_period_s = 3.0   # seconds for one fade from hidden to see-through and back
 # pulse_peak = 0.45    # most visible point, 0..1 (default: the intensity's share)
 # pulse_floor = 0.0    # least visible point, 0..1 (0 = fully pixelated)
@@ -206,6 +290,39 @@ token = ""
 # as a whole (all tabs). Also in the tray ("Mute sound of censored apps") and the API.
 mute_censored = false
 
+# With strict mode, all sound is played later too, so that it stays with the picture. Each program that
+# plays something is turned down to almost nothing in Windows' volume mixer, recorded, and played again
+# at its own volume, 55 ms later or more. Its volume is put back when that stops. Also in the tray.
+delay_with_strict = true
+
+# The teasing director (also tray > Teasing): censors that play with you. A build-up with a heartbeat, a dare
+# ("HANDS OFF 15": keep the mouse off the censors), then a treat or a no. It only changes how censors
+# look, not what's censored, but for `uncover`. See docs/teasing.md.
+[tease]
+enabled = false
+# "gentle" (treats come easily), "playful" (about half the time, and it bluffs), "cruel" (long waits, mostly no)
+mood = "playful"
+# "slow", "normal", "fast"
+pace = "normal"
+# How much a treat may let through: "nothing" (it's a pattern of hearts), "little" (up to a fifth, in one of the
+# tease styles, for a few seconds), "more" (from a fifth up to nearly half), "lots" (up to 60%), "most" (up to
+# three quarters). The more dares you keep, the more a treat shows.
+show = "nothing"
+# Punishments when you're caught, after a no, and now and then for no reason: "never", "sometimes", "often". Wiping the
+# steam too much is always a workout (push-ups, squats, a plank...), but for "never". They only
+# ever hide more.
+punish = "sometimes"
+# A wheel to spin, offers, red light, double or nothing, small gifts.
+surprises = true
+# Words on the censors, and whether reaching for one with the mouse gets you caught.
+words = true
+follow_mouse = true
+# Go along with the scene: lighter than your own intensity while it's calm, heavier when it gets intense (up to two
+# steps), with a remark every time.
+follow_scene = false
+# Now and then leave one censored part, picked at random, completely bare for a few seconds: "never", "sometimes", "often".
+uncover = "never"
+
 [escalate]
 # While a porn website (browser title) or an NSFW video (media player title or the video file it
 # has open) is open, raise strictness to `level`, and log what happened in logs\escalation.log.
@@ -223,6 +340,9 @@ check_files = true     # also look at the video files media players have open
 check_text = true
 text_seconds = 5
 text_min_matches = 2
+# Strict mode ([overlay] strict) by itself while one of these is open, and for hold_minutes after. Its own
+# switch, also in the tray: "Strict mode while porn sites / videos are open". Works with `enabled` off too.
+strict_mode = false
 
 [watchdog]
 # Start screen-censor again (within ~4 s) if it's ended without Quit - Task Manager, a crash.

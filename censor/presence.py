@@ -87,7 +87,7 @@ class Presence:
     def _save_downtime(self) -> None:
         try:
             DOWNTIME_FILE.parent.mkdir(exist_ok=True)
-            DOWNTIME_FILE.write_text(json.dumps(self.downtime, indent=1))
+            config.write_file(DOWNTIME_FILE, json.dumps(self.downtime, indent=1))
         except Exception:
             pass
 
@@ -110,7 +110,7 @@ class Presence:
             PRESENCE_FILE.parent.mkdir(exist_ok=True)
             data = {"pid": os.getpid(), "started_at": self.started_at, "last_seen": time.time()}
             data.update(extra)
-            PRESENCE_FILE.write_text(json.dumps(data))
+            config.write_file(PRESENCE_FILE, json.dumps(data))
         except Exception:
             pass
 

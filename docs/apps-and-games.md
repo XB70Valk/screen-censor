@@ -18,7 +18,31 @@ after the censoring stops. It works per app through Windows' own volume mixer:
 - Only what it muted is unmuted: an app you muted yourself stays muted.
 - What's muted is written to `logs\muted.json`; if screen-censor is ended while something is
   muted, the next start unmutes it. Quit unmutes everything.
+- Windows remembers a program's mute after it's closed. An app that was closed while muted is unmuted when it
+  comes back, also after a restart of the PC.
 - YouTube and other allowlisted apps and sites are never censored, so never muted.
+
+### Sound in strict mode
+
+In [strict mode](how-it-works.md#strict-mode) the picture is a moment late, so the sound is held back as well
+(`[audio] delay_with_strict`, on by default; tray > Delay sound with strict mode; the API's `delay_sound`).
+No driver is needed and your sound output isn't changed:
+
+- Each program that plays something is turned down to 1/1000 in Windows' volume mixer (you'll see that in
+  the mixer), recorded by Windows' own program recording, and played again, late, at its own volume.
+- **The shortest delay is about 55 ms**, as recording and playing take that long. With the default 20 ms of
+  strict mode the sound is then ~35 ms behind the picture, which is hard to notice. For an exact match,
+  pick a strict mode delay of 60 ms or more.
+- Changing a program's volume while it's delayed works: the new volume is taken over.
+- **It can't blare.** What's played is held against how loud the program itself says it is, so a volume that
+  jumps back up doesn't get made 1000 times louder.
+- **Volumes are put back** when strict mode or the app ends. A helper program does the delaying; if the app is
+  ended in whatever way, it puts them back by itself. If the helper is ended, the app does it. They're
+  also written to `logs\sound_delay.json`, for the next start after a power cut. A program that was closed
+  while turned down gets its volume back when it's opened again.
+- Not delayed: Windows' own sounds, programs using a device exclusively or not letting themselves be
+  recorded, and the mixers of virtual sound cards (SteelSeries Sonar, Voicemeeter): what comes out of
+  those was delayed already.
 
 ## GPU guard (gaming mode)
 
