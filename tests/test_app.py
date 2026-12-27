@@ -407,6 +407,29 @@ class Teasing(unittest.TestCase):
             ends.add(self.d.act)
         self.assertEqual(ends, {"treat", "punish", "rest"})
 
+    def test_with_words_off_there_are_none(self):
+        """Whatever put them there, and with teasing on or off."""
+        frame = np.zeros((600, 800, 3), np.uint8)
+        for enabled in (True, False):
+            for caption in config.CAPTIONS:
+                self.start(4, enabled=enabled, words=False, follow_scene=True, show="most", punish="often")
+                self.o["caption"] = caption
+                w = worker.DetectWorker(self.d.cfg, {"left": 0, "top": 0, "width": 800, "height": 600}, 1)
+
+                def words(k):
+                    k = w._allowed(k)
+                    line = worker.effects.caption_line(k, self.t)
+                    return line or any(i.words for i in worker.make_scene(frame, [self.AREA], [self.AREA], k))
+                self.run_for(60, each=lambda k: self.assertFalse(words(k)))
+                self.assertEqual(config.chosen(self.d.cfg, "overlay", "caption"), "off")
+                config.set_look(self.d.cfg, "caption", "off")
+                self.assertFalse(self.d.cfg["tease"]["words"])
+                config.set_look(self.d.cfg, "caption", "strict")  # whoever picks words wants to see them
+                self.assertTrue(self.d.cfg["tease"]["words"])
+                self.assertEqual(config.chosen(self.d.cfg, "overlay", "caption"), "strict")
+                self.d.cfg["tease"]["enabled"] = False
+                self.assertTrue(words(self.o))
+
     def test_your_own_curtain_opens(self):
         self.start(5, "curtain", mood="gentle", pace="fast", show="most")
         opened = []

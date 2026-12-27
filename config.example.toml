@@ -314,7 +314,8 @@ show = "nothing"
 punish = "sometimes"
 # A wheel to spin, offers, red light, double or nothing, small gifts.
 surprises = true
-# Words on the censors, and whether reaching for one with the mouse gets you caught.
+# Words on the censors (false: none at all, also not [overlay] caption), and whether reaching for one with the mouse
+# gets you caught.
 words = true
 follow_mouse = true
 # Go along with the scene: lighter than your own intensity while it's calm, heavier when it gets intense (up to two

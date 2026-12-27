@@ -943,7 +943,7 @@ class Panel(QWidget):
         self.box.addLayout(grid)
 
     def now(self) -> dict:
-        return self.cfg["overlay"]
+        return config.worded(self.cfg, self.cfg["overlay"])
 
     def what_now(self) -> tuple[str, str, str, bool]:
         """What it's doing, in words: (headline, more, the dot's colour, watching)."""
@@ -1072,7 +1072,7 @@ class Panel(QWidget):
         self.card("Rules", self.chips(("tease", "mood"), title="Mood"), self.chips(("tease", "pace"), title="Pace"),
                   self.chips(("tease", "punish"), title="Punishments"),
                   self.toggle(a["tease_surprises"], "Surprises", "The wheel, touch or wait, red light, double or nothing, gifts and perks"),
-                  self.toggle(a["tease_words"], "With words", "Lines and countdowns on the censors"),
+                  self.toggle(a["tease_words"], "With words", "Lines and countdowns on the censors. Off: no words at all, also not those picked under Look"),
                   self.toggle(a["tease_mouse"], "Watch the mouse", "Reach for a censor and you're caught"))
 
     def _say(self, where: QLabel, say) -> None:

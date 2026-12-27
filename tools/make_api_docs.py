@@ -76,7 +76,7 @@ GROUPS = [
         ("tease_show", "How much a treat may let through: `nothing` (hearts), `little` (up to a fifth), `more` (up to nearly half), `lots` (up to 60%) or `most` (up to three quarters)."),
         ("tease_punish", "Punishments when caught, after a no and at random: `never`, `sometimes` or `often`. They only ever hide more. Wiping the steam too much is a workout, but for `never`."),
         ("tease_surprises", "A wheel, offers, red light, double or nothing, small gifts."),
-        ("tease_words", "It talks, on the censors. Needs `gpu_drawing`, but for the `label` style."),
+        ("tease_words", "It talks, on the censors. `false`: no words on them at all, `caption` included (setting a `caption` switches it back on). Needs `gpu_drawing`, but for the `label` style."),
         ("tease_mouse", "Reaching for a censor with the mouse gets you caught, and wiping the steam too much gets you a workout."),
         ("tease_scene", "Lighter than your own intensity while the scene is calm, heavier when it gets intense, with a remark every time."),
         ("tease_uncover", "How often one censored part, picked at random, is left completely bare for a few seconds: `never`, `sometimes` or `often`."),

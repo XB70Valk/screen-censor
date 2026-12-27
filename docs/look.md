@@ -105,7 +105,8 @@ more than the censor alone does.
   as `color`.
 - **Words** - `[overlay] caption` (also tray > Words on the censor, and the API): `own` writes `label_text`
   across every censor big enough for it, `teasing` and `strict` a line that changes every 5 seconds
-  (teasing you, or telling you off). They also replace "CENSORED" in the `label` style.
+  (teasing you, or telling you off). They also replace "CENSORED" in the `label` style. **With words** on the Teasing page
+  (`[tease] words`) switches all words off; picking some here switches it back on.
 - **Fading** - `[overlay] fade_ms` (default 120): when an outline is redrawn or a censor goes away, the old
   shape fades out under the new one instead of jumping. The new shape is there in full from the first
   moment. Not while the picture moves, nor in tease styles.

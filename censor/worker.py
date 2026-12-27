@@ -25,7 +25,7 @@ import numpy as np
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
 
-from . import effects, eyes, gpu_draw, lookahead, segment, shapes, spotlight, tease, zoom
+from . import config, effects, eyes, gpu_draw, lookahead, segment, shapes, spotlight, tease, zoom
 from .capture import Grabber, refresh_hz
 from .config import (BELLIES, PART_OF, PARTS, active_labels, box_geometry, first_oval, part_on, resolve_path, strict_on,
                      threshold_for)
@@ -670,9 +670,9 @@ class DetectWorker(QThread):
         self.drawn = (None if scene is None or look["style"] == "spotlight"
                       else [i for i in scene if i.image is None and (i.look is look or i.look.get("part"))])
 
-    def _no_chips(self, o: dict) -> dict:
-        """The look without chips in it, while nothing may be lighter than usual."""
-        return dict(o, damage=False) if o.get("damage") and self.cfg.get("_escalated") else o
+    def _allowed(self, o: dict) -> dict:
+        """The look without chips in it while nothing may be lighter than usual, and without words while they're off."""
+        return config.worded(self.cfg, dict(o, damage=False) if o.get("damage") and self.cfg.get("_escalated") else o)
 
     def _touching(self):
         """tease.Director.look's on(): whether a place on the desktop is on a censor as it's drawn."""
@@ -692,7 +692,7 @@ class DetectWorker(QThread):
             height, width = take.image.shape[:2]
             od = teaser.look(self.index, o, [(x + ox, y + oy, w, h) for x, y, w, h in self.shown],
                              {b.kind for b in all_ if b.kind}, time.perf_counter(), self._touching(), self.finds)
-            od = self._no_chips(od)
+            od = self._allowed(od)
             mask, words = exempt_since(take.when), effects.caption_line(od, time.monotonic())
             same = shown is not None and shown[0] is take and shown[1] is mask and shown[2] == words and shown[3] == od
             if card is None or (again and same and od["style"] != "spotlight"):
@@ -1398,7 +1398,7 @@ class DetectWorker(QThread):
                 od = o if film is not None else teaser.look(
                     self.index, o, [(x + ox, y + oy, w, h) for x, y, w, h in last_regions], hold.kinds(), t0,
                     self._touching(), self.finds)
-                od = self._no_chips(od)
+                od = self._allowed(od)
                 look = (n["strictness"], od["style"], od["intensity"], od["color"], o["shape"], o["box_size"],
                         o["padding"], o["pad_ratio"], o["merge"],
                         od["pulse_period_s"], od["pulse_peak"], od["pulse_floor"], od["pulse_level"],

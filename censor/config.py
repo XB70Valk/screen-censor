@@ -689,12 +689,21 @@ STRICT_DELAYS = {20: "20 ms  -  shortest", 60: "60 ms  -  the sound keeps up exa
 
 def chosen(cfg: dict, section: str, key: str):
     """What a choice in the menu stands at. Section "part_styles": that part's own style, or "same"."""
-    return cfg["overlay"]["part_styles"].get(key, "same") if section == "part_styles" else cfg[section].get(key)
+    if section == "part_styles":
+        return cfg["overlay"]["part_styles"].get(key, "same")
+    return (worded(cfg, cfg["overlay"]) if (section, key) == ("overlay", "caption") else cfg[section]).get(key)
+
+
+def worded(cfg: dict, overlay: dict) -> dict:
+    """This look, without its caption while [tease] words is off: then there are no words on the censors at all."""
+    return dict(overlay, caption="off") if overlay.get("caption", "off") != "off" and not cfg["tease"]["words"] else overlay
 
 
 def set_look(cfg: dict, key: str, value: str) -> None:
     cfg["overlay"][key] = value
     _check_look(cfg)
+    if key == "caption" and cfg["overlay"]["caption"] != "off":
+        cfg["tease"]["words"] = True  # (whoever picks words wants to see them)
 
 
 def _toml_value(value) -> str:

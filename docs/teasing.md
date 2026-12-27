@@ -163,7 +163,7 @@ begging: it makes a treat less likely, and may get you punished.
 | `show` | A treat shows | `nothing` (default), `little`, `more`, `lots`, `most` |
 | `punish` | Punishments | `never` (no workouts either), `sometimes` (default), `often` |
 | `surprises` | Surprises | the wheel, touch or wait, red light, double or nothing, gifts, perks |
-| `words` | With words | the lines and the countdowns |
+| `words` | With words | the lines and the countdowns. Off: no words on the censors at all, also not the [ones picked under Look](look.md#edges-words-and-fading), whether teasing is on or not. Picking words there switches it back on |
 | `follow_scene` | Follow the scene | lighter than your own intensity in a calm scene, heavier in an intense one. Off by default |
 | `uncover` | Leave a part bare | `never` (default), `sometimes`, `often` |
 | `follow_mouse` | Watch the mouse | reaching for a censor gets you caught, and wiping too much gets you a workout. Off: also nothing that needs the mouse |

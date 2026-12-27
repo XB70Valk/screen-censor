@@ -470,8 +470,12 @@ def main() -> int:
         sync_choices()  # the level decides which parts are censored
 
     def pick_look(key: str, value: str) -> None:
+        words = cfg["tease"]["words"]
         config.set_look(cfg, key, value)
         save("overlay", key, value)
+        if cfg["tease"]["words"] != words:  # words were picked while they were off
+            save("tease", "words", cfg["tease"]["words"])
+            sync_choices()
         print(f"{key.replace('_', ' ').capitalize()}: {value}")
         update_tooltip()
 
@@ -604,6 +608,8 @@ def main() -> int:
     def pick_tease(key: str, value) -> None:
         cfg["tease"][key] = value  # read by the detection threads on every frame
         save("tease", key, value)
+        if key == "words":  # (it also decides about the words under Look)
+            sync_choices()
         print(f"Teasing {key.replace('_', ' ')}: {value}")
 
     def show_score() -> None:
